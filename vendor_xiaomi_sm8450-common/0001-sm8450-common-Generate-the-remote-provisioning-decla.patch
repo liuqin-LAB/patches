@@ -1,0 +1,31 @@
+From 93a5e4fb67d77cac9af46ad5e1fb72a7ad117f50 Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 00:46:45 +0800
+Subject: [PATCH 1/2] sm8450-common: Generate the remote provisioning
+ declaration
+
+Apply the idempotent KeyMint manifest fixup from the paired device tree to the fixed vendor baseline XML.
+
+Source-commit: 5faa72f9d41bc02a58b79f74c1cc47f85482670b
+---
+ .../android.hardware.security.keymint-service-qti.xml         | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/proprietary/vendor/etc/vintf/manifest/android.hardware.security.keymint-service-qti.xml b/proprietary/vendor/etc/vintf/manifest/android.hardware.security.keymint-service-qti.xml
+index 329eb40c0dc7c8298c4946bb3d9e76e0583676c8..a6d80fddf5c24dfc07b6b58da82d9e4de514516f 100644
+--- a/proprietary/vendor/etc/vintf/manifest/android.hardware.security.keymint-service-qti.xml
++++ b/proprietary/vendor/etc/vintf/manifest/android.hardware.security.keymint-service-qti.xml
+@@ -35,4 +35,8 @@ This file is copied from
+         <name>android.hardware.security.secureclock</name>
+         <fqname>ISecureClock/default</fqname>
+     </hal>
++    <hal format="aidl">
++        <name>android.hardware.security.keymint</name>
++        <fqname>IRemotelyProvisionedComponent/default</fqname>
++    </hal>
+ </manifest>
+
+base-commit: 15e9375ba2f100efd9bc96faa16d68854e55f793
+-- 
+2.56.1
+

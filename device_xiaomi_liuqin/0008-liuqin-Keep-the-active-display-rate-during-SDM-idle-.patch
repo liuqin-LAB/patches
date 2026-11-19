@@ -1,0 +1,26 @@
+From 02fe15f13cb95b08f0088e555b1d7f973a39fd5a Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Thu, 19 Nov 2026 13:28:59 +0800
+Subject: [PATCH 8/8] liuqin: Keep the active display rate during SDM idle
+ fallback
+
+The vendor display strategy lowers fixed 144 Hz to 30 Hz on idle even when SurfaceFlinger holds the physical range at 144 Hz. Use the strategy switch read by the shipped libsdmextension to suppress this idle rate vote. Keep idle composition and framework display config changes available.
+---
+ properties/vendor.prop | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/properties/vendor.prop b/properties/vendor.prop
+index 975a14924ab6115950820847e2645e46b13a8ec7..9c52431cf1461cca9df774efd7397693d6878d69 100644
+--- a/properties/vendor.prop
++++ b/properties/vendor.prop
+@@ -3,6 +3,7 @@ ro.vendor.display.default_fps=144
+ ro.vendor.display.smartpen.idle.enable=true
+ ro.vendor.display.smartpen_vrr_fps=true
+ ro.vendor.display.type=lcd
++vendor.display.disable_idle_fps_switch=1
+ 
+ # Fingerprint
+ persist.vendor.fingerprint.type=side
+-- 
+2.56.1
+

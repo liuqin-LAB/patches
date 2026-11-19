@@ -1,0 +1,55 @@
+From 2c33590c97814a0ad167004664ece5a226d5ac36 Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 00:39:34 +0800
+Subject: [PATCH] sm8450: Add liuqin projects to the 6.6 manifest
+
+Select the existing liuqin device and vendor branches as patch inputs. Document that the migration series must be applied before building the product.
+
+Signed-off-by: ltdq <cyzi7777@163.com>
+
+Assisted-by: LLM
+---
+ README.md           | 5 +++++
+ sm8450-manifest.xml | 4 ++++
+ 2 files changed, 9 insertions(+)
+
+diff --git a/README.md b/README.md
+index 4d8ce8c9fb4842815118090177ad71e05776c73c..352c6c118fb3e4e400d40d8a2ad5ab21b3d763d3 100644
+--- a/README.md
++++ b/README.md
+@@ -31,3 +31,8 @@ python3 kernel/platform/kernel-6.6/vendor/xiaomi/sm8450-devicetrees/tools/valida
+ The validator checks bindings consumed by the drivers and supports optional
+ firmware and working-device baselines. It does not replace hardware testing
+ or full dt-schema validation.
++
++Liuqin is being ported on top of these branches. The manifest includes its
++existing device and vendor branches; apply the accompanying liuqin patch
++series before selecting that product. Kernel/Android builds and hardware
++validation are still required before treating it as a supported target.
+diff --git a/sm8450-manifest.xml b/sm8450-manifest.xml
+index 68cd422af3cc1713298882504dc4f6de9fcf015a..8aba19b449aae180282ebf11349639a5837b1a50 100644
+--- a/sm8450-manifest.xml
++++ b/sm8450-manifest.xml
+@@ -12,6 +12,8 @@
+   <project name="cupid-development/android_device_xiaomi_cupid" path="device/xiaomi/cupid" remote="github" revision="lineage-24.0-6.6" />
+   <remove-project optional="true" path="device/xiaomi/diting" />
+   <project name="cupid-development/android_device_xiaomi_diting" path="device/xiaomi/diting" remote="github" revision="lineage-24.0-6.6" />
++  <remove-project optional="true" path="device/xiaomi/liuqin" />
++  <project name="liuqin-LAB/android_device_xiaomi_liuqin" path="device/xiaomi/liuqin" remote="github" revision="lineage-24.0" />
+   <remove-project optional="true" path="device/xiaomi/marble" />
+   <project name="cupid-development/android_device_xiaomi_marble" path="device/xiaomi/marble" remote="github" revision="lineage-24.0-6.6" />
+   <remove-project optional="true" path="device/xiaomi/mayfly" />
+@@ -32,6 +34,8 @@
+   <project name="cupid-development/proprietary_vendor_xiaomi_cupid" path="vendor/xiaomi/cupid" remote="github" revision="lineage-24.0-6.6" />
+   <remove-project optional="true" path="vendor/xiaomi/diting" />
+   <project name="cupid-development/proprietary_vendor_xiaomi_diting" path="vendor/xiaomi/diting" remote="github" revision="lineage-24.0-6.6" />
++  <remove-project optional="true" path="vendor/xiaomi/liuqin" />
++  <project name="liuqin-LAB/proprietary_vendor_xiaomi_liuqin" path="vendor/xiaomi/liuqin" remote="github" revision="lineage-24.0" />
+   <remove-project optional="true" path="vendor/xiaomi/marble" />
+   <project name="cupid-development/proprietary_vendor_xiaomi_marble" path="vendor/xiaomi/marble" remote="github" revision="lineage-24.0-6.6" />
+   <remove-project optional="true" path="vendor/xiaomi/mayfly" />
+
+base-commit: 76459babcb93f0335ab84bdb42e4aee43e2cade1
+-- 
+2.56.1
+

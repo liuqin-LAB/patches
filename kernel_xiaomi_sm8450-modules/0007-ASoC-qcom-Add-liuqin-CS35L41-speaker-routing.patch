@@ -1,0 +1,68 @@
+From 29211cb8afca17c0899eea0954dcdbb8cc253fd8 Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 00:33:51 +0800
+Subject: [PATCH 7/9] ASoC: qcom: Add liuqin CS35L41 speaker routing
+
+Select the four CS35L41 codecs through the audio DDK target_product flag.
+The merged Cape device tree maps the amplifier controllers to I2C 15 and
+17; keep TL/TR/BR/BL prefixes and addresses aligned with that output.
+
+Ported-from: 32f18f3084347ba74edd0da4f9b40f0f4199a0f4
+Signed-off-by: ltdq <cyzi7777@163.com>
+Assisted-by: LLM
+---
+ qcom/opensource/audio-kernel/BUILD.bazel        | 5 +++++
+ qcom/opensource/audio-kernel/asoc/msm_dailink.h | 8 ++++++++
+ qcom/opensource/audio-kernel/module_mgr.bzl     | 1 +
+ 3 files changed, 14 insertions(+)
+
+diff --git a/qcom/opensource/audio-kernel/BUILD.bazel b/qcom/opensource/audio-kernel/BUILD.bazel
+index 3d20bb0d295b2f5a12b81365c1eeafe7e86fb230..3935bedd9dcede6ad81de8f555dfca4959993f81 100644
+--- a/qcom/opensource/audio-kernel/BUILD.bazel
++++ b/qcom/opensource/audio-kernel/BUILD.bazel
+@@ -77,6 +77,11 @@ config_setting(
+     flag_values = {":target_product": "marble"},
+ )
+ 
++config_setting(
++    name = "product_liuqin",
++    flag_values = {":target_product": "liuqin"},
++)
++
+ config_setting(
+     name = "product_yudi",
+     flag_values = {":target_product": "yudi"},
+diff --git a/qcom/opensource/audio-kernel/asoc/msm_dailink.h b/qcom/opensource/audio-kernel/asoc/msm_dailink.h
+index 57b8c68eb109ac1fa37b7fb375f10faa12619075..b43a633ac2cf873fd81f253f248e0b22cff64831 100644
+--- a/qcom/opensource/audio-kernel/asoc/msm_dailink.h
++++ b/qcom/opensource/audio-kernel/asoc/msm_dailink.h
+@@ -403,6 +403,14 @@ SND_SOC_DAILINK_DEFS(tert_tdm_rx_0,
+ 					COMP_CODEC("aw882xx_smartpa.15-0034",
+ 						   "aw882xx-aif-f-34")),
+ 		     DAILINK_COMP_ARRAY(COMP_PLATFORM("snd-soc-dummy")));
++#elif defined(CONFIG_TARGET_PRODUCT_LIUQIN)
++SND_SOC_DAILINK_DEFS(
++	tert_tdm_rx_0, DAILINK_COMP_ARRAY(COMP_CPU("snd-soc-dummy-dai")),
++	DAILINK_COMP_ARRAY(COMP_CODEC("cs35l41.15-0040", "cs35l41.15-0040"),
++			   COMP_CODEC("cs35l41.15-0043", "cs35l41.15-0043"),
++			   COMP_CODEC("cs35l41.17-0040", "cs35l41.17-0040"),
++			   COMP_CODEC("cs35l41.17-0041", "cs35l41.17-0041")),
++	DAILINK_COMP_ARRAY(COMP_PLATFORM("snd-soc-dummy")));
+ #elif defined(CONFIG_TARGET_PRODUCT_YUDI)
+ SND_SOC_DAILINK_DEFS(
+ 	tert_tdm_rx_0, DAILINK_COMP_ARRAY(COMP_CPU("snd-soc-dummy-dai")),
+diff --git a/qcom/opensource/audio-kernel/module_mgr.bzl b/qcom/opensource/audio-kernel/module_mgr.bzl
+index 4328925ddaf3c6afc68842bd69be57b5517a50e5..cd682dd35706372ba732737bd6b94b0edb66396a 100644
+--- a/qcom/opensource/audio-kernel/module_mgr.bzl
++++ b/qcom/opensource/audio-kernel/module_mgr.bzl
+@@ -86,6 +86,7 @@ def _define_target_modules(target, variant, registry, modules, product = None, c
+                 "//vendor/xiaomi/sm8450-modules/qcom/opensource/audio-kernel:product_diting": ["CONFIG_TARGET_PRODUCT_DITING"],
+                 "//vendor/xiaomi/sm8450-modules/qcom/opensource/audio-kernel:product_mondrian": ["CONFIG_TARGET_PRODUCT_MONDRIAN"],
+                 "//vendor/xiaomi/sm8450-modules/qcom/opensource/audio-kernel:product_marble": ["CONFIG_TARGET_PRODUCT_MARBLE"],
++                "//vendor/xiaomi/sm8450-modules/qcom/opensource/audio-kernel:product_liuqin": ["CONFIG_TARGET_PRODUCT_LIUQIN"],
+                 "//vendor/xiaomi/sm8450-modules/qcom/opensource/audio-kernel:product_yudi": ["CONFIG_TARGET_PRODUCT_YUDI"],
+                 "//vendor/xiaomi/sm8450-modules/qcom/opensource/audio-kernel:product_garnet": ["CONFIG_TARGET_PRODUCT_GARNET"],
+                 "//conditions:default": [],
+-- 
+2.56.1
+

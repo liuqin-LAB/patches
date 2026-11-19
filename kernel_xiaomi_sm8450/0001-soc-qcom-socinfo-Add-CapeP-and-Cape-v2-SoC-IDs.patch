@@ -1,0 +1,54 @@
+From 8d0c9bf6e8b5b391638004a989cb2a35dcd6a69b Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 18:09:27 +0800
+Subject: [PATCH 01/13] soc: qcom: socinfo: Add CapeP and Cape-v2 SoC IDs
+
+Recognize SM8475 family IDs 531 and 540 so socinfo can report their
+machine names and generate the correct SKU prefix. Use the mainline ID
+constants and keep the CAPEP and CAPE-V2 names from the Xiaomi 5.10
+kernel, consistent with this tree's existing CAPE name for ID 530.
+
+Upstream-commit: 307b7d8f70b25733c88c66846bab5acf319fffef
+Upstream-commit: c8f349ac13d174f0ceb26df67b86075b491cacc1
+Signed-off-by: ltdq <cyzi7777@163.com>
+---
+ drivers/soc/qcom/socinfo.c         | 2 ++
+ include/dt-bindings/arm/qcom,ids.h | 2 ++
+ 2 files changed, 4 insertions(+)
+
+diff --git a/drivers/soc/qcom/socinfo.c b/drivers/soc/qcom/socinfo.c
+index b2c1b318cb3b6cb960151c6231c227a90d01b334..d928859d14d1eba4ef683ea7b619315b3427bbd9 100644
+--- a/drivers/soc/qcom/socinfo.c
++++ b/drivers/soc/qcom/socinfo.c
+@@ -608,8 +608,10 @@ static const struct soc_id soc_id[] = {
+ 	{ qcom_board_id(QRB4210) },
+ 	{ qcom_board_id(QRB2210) },
+ 	{ qcom_board_id_named(SM8475, "CAPE") },
++	{ qcom_board_id_named(SM8475P, "CAPEP") },
+ 	{ qcom_board_id(SA8775P) },
+ 	{ qcom_board_id(QRU1000) },
++	{ qcom_board_id_named(SM8475_2, "CAPE-V2") },
+ 	{ qcom_board_id(QDU1000) },
+ 	{ qcom_board_id(X1E80100) },
+ 	{ qcom_board_id(SM4450) },
+diff --git a/include/dt-bindings/arm/qcom,ids.h b/include/dt-bindings/arm/qcom,ids.h
+index b364b515e2a2280c13aeae720975784cf201a374..387aa7b7e4cbc89604733d074a449a461a834bff 100644
+--- a/include/dt-bindings/arm/qcom,ids.h
++++ b/include/dt-bindings/arm/qcom,ids.h
+@@ -250,9 +250,11 @@
+ #define QCOM_ID_QRB4210			523
+ #define QCOM_ID_QRB2210			524
+ #define QCOM_ID_SM8475			530
++#define QCOM_ID_SM8475P			531
+ #define QCOM_ID_SA8775P			534
+ #define QCOM_ID_PARROT			537
+ #define QCOM_ID_QRU1000			539
++#define QCOM_ID_SM8475_2		540
+ #define QCOM_ID_QDU1000			545
+ #define QCOM_ID_X1E80100		555
+ #define QCOM_ID_PINEAPPLE		557
+
+base-commit: 6c93f14f14f523c4097fdf19255de949f6af2615
+-- 
+2.56.1
+

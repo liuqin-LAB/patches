@@ -1,0 +1,133 @@
+From 396e246168629ae86f5df1a1607771b9c29aa7a7 Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 00:48:51 +0800
+Subject: [PATCH 04/13] media: ispv3: Complete the 6.6 API conversion
+
+Include pinctrl declarations, use vm_flags_set() and let devres release the managed GPIOs. Drop the obsolete SPI remove return and PCI AER calls now owned by the PCI core.
+
+This fixes the remaining compile failures exposed when enabling CONFIG_ISPV3 for liuqin.
+
+Assisted-by: LLM
+---
+ .../platform/xiaomi/ispv3/ispv3_cam_dev.c     |  2 +-
+ .../media/platform/xiaomi/ispv3/ispv3_dev.c   | 39 ++-----------------
+ .../media/platform/xiaomi/ispv3/ispv3_power.c |  1 +
+ 3 files changed, 5 insertions(+), 37 deletions(-)
+
+diff --git a/drivers/media/platform/xiaomi/ispv3/ispv3_cam_dev.c b/drivers/media/platform/xiaomi/ispv3/ispv3_cam_dev.c
+index 1dd0d13e4f17e311b1b5ab615592d8f5fb42a27d..a783cd978e92525bb5dc3c008a06ecd4bdf2f0cb 100644
+--- a/drivers/media/platform/xiaomi/ispv3/ispv3_cam_dev.c
++++ b/drivers/media/platform/xiaomi/ispv3/ispv3_cam_dev.c
+@@ -118,7 +118,7 @@ static int ispv3_mmap(struct file *file, struct vm_area_struct *vma)
+ 		return -EINVAL;
+ 
+ 	vma->vm_page_prot = pgprot_noncached(vma->vm_page_prot);
+-	vma->vm_flags |= VM_IO | VM_DONTEXPAND | VM_DONTDUMP;
++	vm_flags_set(vma, VM_IO | VM_DONTEXPAND | VM_DONTDUMP);
+ 
+ 	ret = io_remap_pfn_range(vma, vma->vm_start, paddr >> PAGE_SHIFT,
+ 				 vsize, vma->vm_page_prot);
+diff --git a/drivers/media/platform/xiaomi/ispv3/ispv3_dev.c b/drivers/media/platform/xiaomi/ispv3/ispv3_dev.c
+index 16a71ca67785982013ac750439f8571f33a23b3d..bd136a457ba40114f1274240769f1abb00b35d01 100644
+--- a/drivers/media/platform/xiaomi/ispv3/ispv3_dev.c
++++ b/drivers/media/platform/xiaomi/ispv3/ispv3_dev.c
+@@ -5,6 +5,7 @@
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/platform_device.h>
++#include <linux/pinctrl/consumer.h>
+ #include <linux/of.h>
+ #include <linux/of_gpio.h>
+ #include <linux/of_device.h>
+@@ -298,7 +299,6 @@ static int ispv3_pci_probe(struct pci_dev *pdev,
+ 		}
+ 	}
+ 
+-	pci_enable_pcie_error_reporting(pdev);
+ 	pci_set_master(pdev);
+ 
+ 	priv->pci = pdev;
+@@ -352,7 +352,6 @@ static void ispv3_pci_remove(struct pci_dev *pdev)
+ 		pci_load_and_free_saved_state(pdev, &priv->saved_state);
+ 	pci_load_and_free_saved_state(pdev, &priv->default_state);
+ 	mfd_remove_devices(&pdev->dev);
+-	pci_disable_pcie_error_reporting(pdev);
+ 	pci_release_selected_regions(pdev, ((1 << 1) - 1));
+ 	pci_disable_device(pdev);
+ }
+@@ -674,33 +673,6 @@ static int ispv3_conf_gpio(struct ispv3_data *data)
+ 	return 0;
+ }
+ 
+-static void ispv3_free_gpio(struct ispv3_data *data)
+-{
+-	if (data->gpio_sys_reset)
+-		devm_gpio_free(data->dev, data->gpio_sys_reset);
+-	data->gpio_sys_reset = 0;
+-
+-	if (data->gpio_isolation)
+-		devm_gpio_free(data->dev, data->gpio_isolation);
+-	data->gpio_isolation = 0;
+-
+-	if (data->gpio_swcr_reset)
+-		devm_gpio_free(data->dev, data->gpio_swcr_reset);
+-	data->gpio_swcr_reset = 0;
+-
+-	if (data->gpio_int0)
+-		devm_gpio_free(data->dev, data->gpio_int0);
+-	data->gpio_int0 = 0;
+-
+-	if (data->gpio_int1)
+-		devm_gpio_free(data->dev, data->gpio_int1);
+-	data->gpio_int1 = 0;
+-
+-	if (data->gpio_fan_en)
+-		devm_gpio_free(data->dev, data->gpio_fan_en);
+-	data->gpio_fan_en = 0;
+-}
+-
+ static int ispv3_get_dt_data(struct ispv3_data *data)
+ {
+ 	int ret = 0;
+@@ -838,7 +810,6 @@ static int ispv3_spi_probe(struct spi_device *spi)
+ power_off:
+ 	ispv3_power_off(data);
+ remove_pin:
+-	ispv3_free_gpio(data);
+ free_data:
+ 	devm_kfree(dev, data);
+ 	ispv3_set_plat_priv(NULL);
+@@ -848,16 +819,12 @@ static int ispv3_spi_probe(struct spi_device *spi)
+ 
+ static void ispv3_spi_remove(struct spi_device *spi)
+ {
+-	struct ispv3_data *data = spi_get_drvdata(spi);
+-	int ret = 0;
+-
+-	ispv3_free_gpio(data);
+ #ifdef CONFIG_ZISP_OCRAM_AON
+-	ret = ispv3_power_off(data);
++	struct ispv3_data *data = spi_get_drvdata(spi);
++	ispv3_power_off(data);
+ #endif
+ 	dev_info(&spi->dev, "ispv3 remove success !\n");
+ 
+-	return ret;
+ }
+ 
+ static const struct of_device_id ispv3_spi_of_match[] = {
+diff --git a/drivers/media/platform/xiaomi/ispv3/ispv3_power.c b/drivers/media/platform/xiaomi/ispv3/ispv3_power.c
+index 48dedc004220e0a72246b9c0a833639c93a33aef..60c56ab71e813b713b1ff6ab176b07f22b41a059 100644
+--- a/drivers/media/platform/xiaomi/ispv3/ispv3_power.c
++++ b/drivers/media/platform/xiaomi/ispv3/ispv3_power.c
+@@ -3,6 +3,7 @@
+  */
+ 
+ #include <linux/kernel.h>
++#include <linux/pinctrl/consumer.h>
+ #include <linux/module.h>
+ #include <linux/gpio/driver.h>
+ #include <linux/io.h>
+-- 
+2.56.1
+

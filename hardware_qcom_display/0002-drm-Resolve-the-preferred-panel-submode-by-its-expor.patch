@@ -1,0 +1,51 @@
+From c8038cef693f3251d35e8d68b7206e31f31ce6a0 Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Thu, 19 Nov 2026 13:02:30 +0800
+Subject: [PATCH 2/3] drm: Resolve the preferred panel submode by its exported
+ ID
+
+Match submode keys from the beginning of the line. The preferred_submode_idx key otherwise adds an empty submode and leaves the selected submode at zero. Resolve the kernel DSI mode table ID to a local submode vector position before using it as an index.
+---
+ sde-drm/drm_connector.cpp | 17 +++++++++++------
+ 1 file changed, 11 insertions(+), 6 deletions(-)
+
+diff --git a/sde-drm/drm_connector.cpp b/sde-drm/drm_connector.cpp
+index f22265abee76d28711dac325feaf37900a962c5b..78b508e0fd7c4182067e05f6e12cdf8ca445d0f3 100644
+--- a/sde-drm/drm_connector.cpp
++++ b/sde-drm/drm_connector.cpp
+@@ -799,6 +799,7 @@ void DRMConnector::ParseModeProperties(uint64_t blob_id, DRMConnectorInfo *info)
+   DRMSubModeInfo *submode_item = NULL;
+   unsigned int index = 0;
+   unsigned int submode_index = 0;
++  std::map<int, uint32_t> submode_indices;
+ 
+   while (std::getline(stream, line)) {
+     if (line.find(mode_name) != string::npos) {
+@@ -810,14 +811,18 @@ void DRMConnector::ParseModeProperties(uint64_t blob_id, DRMConnectorInfo *info)
+       mode_item = &info->modes.at(index++);
+       submode_item = NULL;
+       submode_index = 0;
+-    } else if (line.find(submode_string) != string::npos) {
+-      string submode_idx(line, submode_string.length());
++      submode_indices.clear();
++    } else if (line.compare(0, submode_string.length(), submode_string) == 0) {
++      // The kernel uses IDs from its panel-wide mode table.
++      submode_indices[std::stoi(line.substr(submode_string.length()))] = mode_item->sub_modes.size();
+       DRMSubModeInfo submode = {};
+       mode_item->sub_modes.push_back(submode);
+-      submode_item = &mode_item->sub_modes.at(submode_index++);
+-    } else if (line.find(preferred_submode_string) != string::npos) {
+-      mode_item->curr_submode_index =
+-                 std::stoi(string(line, preferred_submode_string.length()));
++      submode_item = &mode_item->sub_modes.back();
++    } else if (line.compare(0, preferred_submode_string.length(), preferred_submode_string) == 0) {
++      auto preferred = submode_indices.find(std::stoi(line.substr(preferred_submode_string.length())));
++      if (preferred != submode_indices.end()) {
++        mode_item->curr_submode_index = preferred->second;
++      }
+     } else if (line.find(topology) != string::npos) {
+       if (!submode_item) {
+         DRMSubModeInfo submode = {};
+-- 
+2.56.1
+

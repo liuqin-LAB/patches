@@ -1,0 +1,29 @@
+From 814527412cc6b0c031bab2e13398b8d4d650f407 Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 00:57:41 +0800
+Subject: [PATCH 05/13] power: supply: qti_battery_charger: Scope the pen
+ uevent value
+
+Declare val only when the pen wireless uevent branch is compiled. The shared Waipio configuration enables WIRELESS_REVERSE_CLOSE, which excludes that branch even when pen support is selected.
+
+Assisted-by: LLM
+---
+ drivers/power/supply/qti_battery_charger_xiaomi.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/power/supply/qti_battery_charger_xiaomi.c b/drivers/power/supply/qti_battery_charger_xiaomi.c
+index 9b8e5fde78077920302e8f759665bbc6ba21905b..af59269221e8018897aea40fcbc6626e707512c4 100644
+--- a/drivers/power/supply/qti_battery_charger_xiaomi.c
++++ b/drivers/power/supply/qti_battery_charger_xiaomi.c
+@@ -5336,7 +5336,7 @@ static int add_xiaomi_uevent(const struct device *dev, struct kobj_uevent_env *e
+ 	char *prop_buf = NULL;
+ 	char uevent_string[MAX_UEVENT_LENGTH+1];
+ #if defined(CONFIG_MI_WIRELESS)
+-#if defined(CONFIG_MI_PEN_WIRELESS)
++#if defined(CONFIG_MI_PEN_WIRELESS) && !defined(CONFIG_WIRELESS_REVERSE_CLOSE)
+ 	int val;
+ #endif
+ #endif
+-- 
+2.56.1
+

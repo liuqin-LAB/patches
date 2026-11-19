@@ -1,0 +1,117 @@
+From 2677851d9e3ac85c9d7fc73b88c4c54435e8eb1f Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 00:41:30 +0800
+Subject: [PATCH 3/8] liuqin: Use the common CamX provider and format utility
+
+Match the provider split used for diting. Keep the Xiaomi camera implementation, sensor modules, tuning and helper libraries. Link the common compatibility library for the legacy s_jpegMultOverride import, which is a four-byte object in the liuqin format utility.
+
+Reference-commit: cc62a02c47ba613f98fd23b520b0d6289e8bfc57
+---
+ extract-files.py      | 17 ++---------------
+ proprietary-files.txt | 20 --------------------
+ 2 files changed, 2 insertions(+), 35 deletions(-)
+
+diff --git a/extract-files.py b/extract-files.py
+index 6abbaa18ee04b6e78dd5fff51dd5d2ffc2cb7a31..f7337281134b92d2068c83e9caf847719eb5b62b 100644
+--- a/extract-files.py
++++ b/extract-files.py
+@@ -25,6 +25,8 @@ namespace_imports = [
+ ]
+ 
+ blob_fixups: blob_fixups_user_type = {
++    'vendor/lib64/hw/camera.qcom.so': blob_fixup()
++        .add_needed('libcamximageformatutils_shim.so'),
+     (
+         'vendor/etc/camera/liuqin_enhance_motiontuning.xml',
+         'vendor/etc/camera/liuqin_motiontuning.xml',
+@@ -33,17 +35,6 @@ blob_fixups: blob_fixups_user_type = {
+         r'=([0-9]+)>', r'="\1">'
+     ),
+     (
+-        'vendor/bin/hw/vendor.qti.camera.provider@2.7-service_64',
+-        'vendor/lib64/camx.device@3.4-ext-impl.so',
+-        'vendor/lib64/camx.device@3.5-ext-impl.so',
+-        'vendor/lib64/camx.device@3.6-ext-impl.so',
+-        'vendor/lib64/camx.provider@2.4-external.so',
+-        'vendor/lib64/camx.provider@2.4-impl.so',
+-        'vendor/lib64/camx.provider@2.4-legacy.so',
+-        'vendor/lib64/camx.provider@2.5-external.so',
+-        'vendor/lib64/camx.provider@2.5-legacy.so',
+-        'vendor/lib64/camx.provider@2.6-legacy.so',
+-        'vendor/lib64/camx.provider@2.7-legacy.so',
+         'vendor/lib64/com.qti.feature2.anchorsync.so',
+     ): blob_fixup().replace_needed('libtinyxml2.so', 'libtinyxml2-v34.so'),
+     (
+@@ -60,10 +51,6 @@ blob_fixups: blob_fixups_user_type = {
+     .clear_symbol_version('AHardwareBuffer_lock')
+     .clear_symbol_version('AHardwareBuffer_release')
+     .clear_symbol_version('AHardwareBuffer_unlock'),
+-    'vendor/lib64/libcamximageformatutils.so': blob_fixup().replace_needed(
+-        'vendor.qti.hardware.display.config-V2-ndk_platform.so',
+-        'vendor.qti.hardware.display.config-V2-ndk.so',
+-    ),
+ }
+ 
+ module = ExtractUtilsModule(
+diff --git a/proprietary-files.txt b/proprietary-files.txt
+index 862ee9e77803e8c4fb712f8c0b25416cd02018d9..258d3fa0cd9f07f229e779a7536dafbf439a884b 100644
+--- a/proprietary-files.txt
++++ b/proprietary-files.txt
+@@ -121,7 +121,6 @@ vendor/bin/batterysecret
+ vendor/etc/init/hw/init.batterysecret.rc
+ 
+ # Camera
+-vendor/bin/hw/vendor.qti.camera.provider@2.7-service_64
+ vendor/bin/hw/vendor.xiaomi.hardware.quickcamera@1.0-service
+ vendor/etc/camera/102_SummerDay.png
+ vendor/etc/camera/103_Fantasy.png
+@@ -236,7 +235,6 @@ vendor/etc/camera/xiaomi/thirdpartyrawsupernightjpeg.json
+ vendor/etc/camera/xiaomi/thirdpartyrawsupernightyuv.json
+ vendor/etc/camera/xiaomi/thirdpartysnapshot.json
+ vendor/etc/camera/xiaomiSceneDetection.xml
+-vendor/etc/init/vendor.qti.camera.provider@2.7-service_64.rc
+ vendor/etc/vintf/manifest/vendor.xiaomi.hardware.quickcamera@1.0-service.xml
+ 
+ # Camera sensors
+@@ -371,22 +369,6 @@ vendor/lib64/camera/plugins/com.xiaomi.plugin.relight.so
+ vendor/lib64/camera/plugins/com.xiaomi.plugin.skinbeautifier.so
+ vendor/lib64/camera/plugins/com.xiaomi.plugin.sr.so
+ vendor/lib64/camera/plugins/com.xiaomi.plugin.swjpegencode.so
+-vendor/lib64/camx.device@3.2-impl.so
+-vendor/lib64/camx.device@3.3-impl.so
+-vendor/lib64/camx.device@3.4-ext-impl.so
+-vendor/lib64/camx.device@3.4-impl.so
+-vendor/lib64/camx.device@3.5-ext-impl.so
+-vendor/lib64/camx.device@3.5-impl.so
+-vendor/lib64/camx.device@3.6-ext-impl.so
+-vendor/lib64/camx.device@3.6-impl.so
+-vendor/lib64/camx.device@3.7-impl.so
+-vendor/lib64/camx.provider@2.4-external.so
+-vendor/lib64/camx.provider@2.4-impl.so
+-vendor/lib64/camx.provider@2.4-legacy.so
+-vendor/lib64/camx.provider@2.5-external.so
+-vendor/lib64/camx.provider@2.5-legacy.so
+-vendor/lib64/camx.provider@2.6-legacy.so
+-vendor/lib64/camx.provider@2.7-legacy.so
+ vendor/lib64/com.qti.chiusecaseselector.so
+ vendor/lib64/com.qti.feature2.anchorsync.so
+ vendor/lib64/com.qti.feature2.demux.so
+@@ -481,7 +463,6 @@ vendor/lib64/libcamxfdalgo.so
+ vendor/lib64/libcamxfdengine.so
+ vendor/lib64/libcamxhwnodecontext.so
+ vendor/lib64/libcamxifestriping.so
+-vendor/lib64/libcamximageformatutils.so
+ vendor/lib64/libcamxqsatalgo.so
+ vendor/lib64/libcamxsettingsmanager.so
+ vendor/lib64/libcamxstatscore.so
+@@ -577,7 +558,6 @@ vendor/lib64/libvidhance_super_stabilization.so
+ vendor/lib64/libxmi_slow_motion_mein.so
+ vendor/lib64/libxmi_slow_motion_triger.so
+ vendor/lib64/vendor.qti.hardware.camera.aon@1.0-service-impl.so
+-vendor/lib64/vendor.qti.hardware.camera.postproc@1.0-service-impl.so
+ vendor/lib64/vendor.xiaomi.hardware.bgservice@1.0-impl.so
+ vendor/lib64/vendor.xiaomi.hardware.bgservice@1.0.so
+ vendor/lib64/vendor.xiaomi.hardware.campostproc@1.0-service-impl.so
+-- 
+2.56.1
+

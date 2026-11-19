@@ -1,0 +1,30 @@
+From 8b25f957eed8e1c69d87eedd409269726d954cdf Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Thu, 19 Nov 2026 02:36:11 +0800
+Subject: [PATCH 02/13] usb: dwc3: msm: Clear VBUS valid when stopping the
+ gadget
+
+With the host cable attached, a recovery menu reboot on liuqin spends about 24 seconds in dwc3_msm_shutdown() flushing the OTG workqueue. The peripheral stop path waits for dwc->connected to clear and only forces a pull-down after 999 sleeps of 20 ms.
+
+Peripheral startup overrides VBUS valid for the controller. Release that override after clearing SUSPHY and before notifying the PHYs of disconnect so the controller can signal disconnect even while the cable supplies power.
+
+Fixes: 23e5434f97ee ("usb: Import xiaomi changes from mayfly-s-oss")
+---
+ drivers/usb/dwc3/dwc3-msm-core.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/drivers/usb/dwc3/dwc3-msm-core.c b/drivers/usb/dwc3/dwc3-msm-core.c
+index 9e32170a2d2bbd77a5f078547de8c8fe7a5c3a93..3ead0f73304b136e4edf53444fa34d7c16c00d7b 100644
+--- a/drivers/usb/dwc3/dwc3-msm-core.c
++++ b/drivers/usb/dwc3/dwc3-msm-core.c
+@@ -7256,6 +7256,7 @@ static int dwc3_otg_start_peripheral(struct dwc3_msm *mdwc, int on)
+ 		dwc3_msm_write_reg_field(mdwc->base, DWC3_GUSB2PHYCFG(0),
+ 					DWC3_GUSB2PHYCFG_SUSPHY, 0);
+ 
++		dwc3_override_vbus_status(mdwc, false);
+ 		mdwc->in_device_mode = false;
+ 		usb_phy_notify_disconnect(mdwc->hs_phy, USB_SPEED_HIGH);
+ 		usb_phy_set_power(mdwc->hs_phy, 0);
+-- 
+2.56.1
+

@@ -1,0 +1,77 @@
+From 8b328f75fee925baa548a4edffd84ac59d018430 Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 01:31:55 +0800
+Subject: [PATCH 13/13] ARM64: configs: waipio: Enable liuqin accessory drivers
+
+Build Nanosic, ISPV3 and KTZ8866 with the existing shared Waipio kernel. Keep one FPC platform module for both sensor profiles; NT36532 is selected by the external touch DDK group.
+
+Enable the dual fuel gauge and Xiaomi charger has_dp interface on the shared Waipio kernel, as in the downstream liuqin configuration.
+
+Source-commit: 065918edebffc653cfeeeeeef8d52fa0e51dbd2d
+Source-commit: 4aec1f45db515768733bdfa37bd17405abb11a65 (config only)
+Assisted-by: LLM
+---
+ arch/arm64/configs/vendor/waipio_perf.config | 6 ++++++
+ waipio.bzl                                   | 4 ++++
+ 2 files changed, 10 insertions(+)
+
+diff --git a/arch/arm64/configs/vendor/waipio_perf.config b/arch/arm64/configs/vendor/waipio_perf.config
+index b8c14097dc5ec90695238b37056941c725ade28c..6bf9e0bad21a627e5fa607dc6a68a777a726de7b 100644
+--- a/arch/arm64/configs/vendor/waipio_perf.config
++++ b/arch/arm64/configs/vendor/waipio_perf.config
+@@ -303,17 +303,23 @@ CONFIG_USB_XHCI_SIDEBAND=m
+ # CONFIG_WFX is not set
+ # CONFIG_WILC1000_SDIO is not set
+ # CONFIG_WILC1000_SPI is not set
++CONFIG_BACKLIGHT_KTZ8866=m
+ CONFIG_BQ_FG_UPDATE=y
+ CONFIG_BQ_FUEL_GAUGE=y
++CONFIG_DUAL_FUEL_GAUGE=y
+ CONFIG_FINGERPRINT_FPC_1540=m
+ CONFIG_FINGERPRINT_GOODIX_TEE=m
+ CONFIG_INPUT_AW862XX_HAPTIC=m
+ CONFIG_INPUT_AW86927_HAPTIC=m
+ CONFIG_INPUT_FINGERPRINT=y
+ CONFIG_IR_SPI=m
++CONFIG_ISPV3=m
++CONFIG_KEYBOARD_NANO_8030=m
+ CONFIG_LDO_WL2866D=m
+ CONFIG_MI_CHARGER_M81=y
++CONFIG_MI_ENABLE_DP=y
+ CONFIG_MI_HARDWARE_ID=m
++CONFIG_MI_PEN_WIRELESS=y
+ CONFIG_MI_THERMAL_INTERFACE=m
+ CONFIG_MI_THERMAL_MULTI_CHARGE=y
+ CONFIG_MI_WIRELESS=y
+diff --git a/waipio.bzl b/waipio.bzl
+index 7e12111cf8225a80f494ad0e25299a9138be105b..ff7753df46214ddfa7470672d2a3f7e43ae62d2f 100644
+--- a/waipio.bzl
++++ b/waipio.bzl
+@@ -63,6 +63,7 @@ def define_waipio():
+         "drivers/iio/adc/qcom-vadc-common.ko",
+         "drivers/input/fingerprint/fpc_1540/fpc1540.ko",
+         "drivers/input/fingerprint/goodix_tee/goodix_tee.ko",
++        "drivers/input/keyboard/nanosic_driver/nanosic_driver.ko",
+         "drivers/input/misc/aw8622x_haptic/aw862xx_haptic.ko",
+         "drivers/input/misc/aw86927_haptic/aw8697-haptic.ko",
+         "drivers/input/misc/pm8941-pwrkey.ko",
+@@ -91,6 +92,8 @@ def define_waipio():
+         "drivers/leds/leds-qti-tri-led.ko",
+         "drivers/mailbox/msm_qmp.ko",
+         "drivers/mailbox/qcom-ipcc.ko",
++        "drivers/media/platform/xiaomi/ispv3/ispv3_cam_dev.ko",
++        "drivers/media/platform/xiaomi/ispv3/ispv3_mfd_dev.ko",
+         "drivers/media/rc/ir-spi.ko",
+         "drivers/mfd/qcom-i2c-pmic.ko",
+         "drivers/mfd/qcom-spmi-pmic.ko",
+@@ -255,6 +258,7 @@ def define_waipio():
+         "drivers/usb/repeater/repeater.ko",
+         "drivers/usb/repeater/repeater-i2c-eusb2.ko",
+         "drivers/usb/typec/ucsi/ucsi_qti_glink.ko",
++        "drivers/video/backlight/ktz8866.ko",
+         "drivers/virt/gunyah/gh_ctrl.ko",
+         "drivers/virt/gunyah/gh_dbl.ko",
+         "drivers/virt/gunyah/gh_irq_lend.ko",
+-- 
+2.56.1
+

@@ -1,0 +1,291 @@
+From 24c11d9e8b28aab21968d85082b46c7213c656eb Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 01:09:42 +0800
+Subject: [PATCH 4/9] drm/msm/dsi: Support a second panel error IRQ
+
+Track the optional second ESD GPIO alongside the existing line, request both disabled, and control their IRQ and wake state together. Claim recovery once if both lines assert, using the same pending state as the existing register/TE ESD checks.
+
+Roll back requested IRQs on registration failure and synchronously release them before freeing the connector. Drain handlers outside panel_lock since they acquire it themselves.
+
+Ported-from: 6b12ae9a46084af925c03a19a7292f0ae6cf71cd
+
+Signed-off-by: ltdq <cyzi7777@163.com>
+
+Assisted-by: LLM
+---
+ .../display-drivers/msm/dsi/dsi_panel_mi.c    | 89 +++++++++++--------
+ .../display-drivers/msm/dsi/dsi_panel_mi.h    | 16 ++--
+ .../display-drivers/msm/sde/sde_connector.c   | 66 +++++++++++---
+ 3 files changed, 119 insertions(+), 52 deletions(-)
+
+diff --git a/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.c b/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.c
+index 00d83d770acc439fd128c0c6d5aee6d807583112..4d7f8dff0b56beecb17eb96a8f5034af0aa80c65 100644
+--- a/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.c
++++ b/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.c
+@@ -114,39 +114,50 @@ static void dsi_panel_mi_parse_lhbm(struct dsi_panel *panel)
+ 
+ static void dsi_panel_mi_parse_esd(struct dsi_panel *panel)
+ {
++	static const char * const properties[] = {
++		"mi,esd-err-irq-gpio",
++		"mi,esd-err-irq-gpio-second",
++	};
+ 	struct dsi_parser_utils *utils = &panel->utils;
+ 	struct dsi_panel_mi *mi = &panel->mi;
+ 	struct of_phandle_args args;
+-	u32 flags = 0;
+-	int gpio, rc;
++	int i, gpio, irq, rc;
+ 
+-	gpio = of_get_named_gpio(utils->data, "mi,esd-err-irq-gpio", 0);
+-	if (!gpio_is_valid(gpio))
+-		return;
++	mi->esd_ignore_in_doze = utils->read_bool(utils->data,
++			"mi,panel-ignore-esd-in-aod");
++	for (i = 0; i < ARRAY_SIZE(mi->esd_irqs); i++) {
++		struct dsi_panel_mi_esd_irq *esd = &mi->esd_irqs[i];
++		u32 flags = 0;
+ 
+-	if (!of_parse_phandle_with_args(utils->data, "mi,esd-err-irq-gpio",
+-			"#gpio-cells", 0, &args)) {
+-		if (args.args_count > 1)
+-			flags = args.args[1];
+-		of_node_put(args.np);
+-	}
++		gpio = of_get_named_gpio(utils->data, properties[i], 0);
++		if (!gpio_is_valid(gpio))
++			continue;
+ 
+-	rc = devm_gpio_request_one(panel->parent, gpio, GPIOF_IN,
+-			"esd_err_irq_gpio");
+-	if (rc) {
+-		DSI_ERR("[%s] failed to request esd gpio %d, rc=%d\n",
+-				panel->name, gpio, rc);
+-		return;
+-	}
++		irq = gpio_to_irq(gpio);
++		if (irq <= 0) {
++			DSI_ERR("[%s] failed to map esd gpio %d, rc=%d\n",
++					panel->name, gpio, irq);
++			continue;
++		}
+ 
+-	rc = gpio_to_irq(gpio);
+-	if (rc < 0)
+-		return;
++		if (!of_parse_phandle_with_args(utils->data, properties[i],
++				"#gpio-cells", 0, &args)) {
++			if (args.args_count > 1)
++				flags = args.args[1];
++			of_node_put(args.np);
++		}
+ 
+-	mi->esd_irq = rc;
+-	mi->esd_irq_flags = flags;
+-	mi->esd_ignore_in_doze = utils->read_bool(utils->data,
+-			"mi,panel-ignore-esd-in-aod");
++		rc = devm_gpio_request_one(panel->parent, gpio, GPIOF_IN,
++				properties[i]);
++		if (rc) {
++			DSI_ERR("[%s] failed to request esd gpio %d, rc=%d\n",
++					panel->name, gpio, rc);
++			continue;
++		}
++
++		esd->irq = irq;
++		esd->flags = flags;
++	}
+ }
+ 
+ static void dsi_panel_mi_update_gamma(struct dsi_panel *panel);
+@@ -678,19 +689,27 @@ int dsi_panel_mi_set_lhbm(struct dsi_panel *panel, u32 nits)
+ void dsi_panel_mi_esd_irq_ctrl(struct dsi_panel *panel, bool enable)
+ {
+ 	struct dsi_panel_mi *mi = &panel->mi;
++	int i, rc;
+ 
+-	if (!mi->esd_irq || mi->esd_irq_enabled == enable)
+-		return;
++	for (i = 0; i < ARRAY_SIZE(mi->esd_irqs); i++) {
++		struct dsi_panel_mi_esd_irq *esd = &mi->esd_irqs[i];
+ 
+-	if (enable) {
+-		enable_irq_wake(mi->esd_irq);
+-		enable_irq(mi->esd_irq);
+-	} else {
+-		disable_irq_wake(mi->esd_irq);
+-		disable_irq_nosync(mi->esd_irq);
+-	}
++		if (!esd->registered || esd->enabled == enable)
++			continue;
+ 
+-	mi->esd_irq_enabled = enable;
++		if (enable) {
++			rc = enable_irq_wake(esd->irq);
++			esd->wake_enabled = !rc;
++			enable_irq(esd->irq);
++		} else {
++			if (esd->wake_enabled) {
++				disable_irq_wake(esd->irq);
++				esd->wake_enabled = false;
++			}
++			disable_irq_nosync(esd->irq);
++		}
++		esd->enabled = enable;
++	}
+ }
+ 
+ enum dsi_cmd_set_type dsi_panel_mi_timing_switch_type(struct dsi_panel *panel)
+diff --git a/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.h b/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.h
+index a2d943cda60743e8020b47b41e6d29423f503239..015ec63dfd643457449972ccdfa4f155a9c2b114 100644
+--- a/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.h
++++ b/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.h
+@@ -23,6 +23,14 @@ enum dsi_panel_mi_doze {
+ 	DSI_PANEL_MI_DOZE_HBM,
+ };
+ 
++struct dsi_panel_mi_esd_irq {
++	int irq;
++	u32 flags;
++	bool registered;
++	bool enabled;
++	bool wake_enabled;
++};
++
+ /**
+  * struct dsi_panel_mi - Xiaomi specific panel state
+  * @hbm_reg53:    The upper half of the backlight range is sent in HBM mode,
+@@ -46,9 +54,7 @@ enum dsi_panel_mi_doze {
+  * @lhbm_nits:    Active local HBM brightness, 0 if off.
+  * @lhbm_white:   Calibrated white gamma (register 0xD0).
+  * @lhbm_white_valid: @lhbm_white was provided by the bootloader.
+- * @esd_irq:      Interrupt of the panel error flag, 0 if not available.
+- * @esd_irq_flags: Trigger flags of @esd_irq.
+- * @esd_irq_enabled: @esd_irq is enabled.
++ * @esd_irqs:     Panel error lines; IRQ 0 means the line is unavailable.
+  * @esd_ignore_in_doze: Ignore panel errors while in doze.
+  * @dbv_skip:     Range of DBVs the panel can't display, mapped to the DBV below.
+  * @bl_sync_threshold: DBVs above this need the BL sync commands, 0 if unused.
+@@ -101,9 +107,7 @@ struct dsi_panel_mi {
+ 	u8 lhbm_white[6];
+ 	bool lhbm_white_valid;
+ 
+-	int esd_irq;
+-	u32 esd_irq_flags;
+-	bool esd_irq_enabled;
++	struct dsi_panel_mi_esd_irq esd_irqs[2];
+ 	bool esd_ignore_in_doze;
+ 
+ 	u32 dbv_skip[2];
+diff --git a/qcom/opensource/display-drivers/msm/sde/sde_connector.c b/qcom/opensource/display-drivers/msm/sde/sde_connector.c
+index c3546d4d833b8c5875356377da5e2a35069fa76e..1b36af51a464a3d658f9ec3acca997bcd638b85d 100644
+--- a/qcom/opensource/display-drivers/msm/sde/sde_connector.c
++++ b/qcom/opensource/display-drivers/msm/sde/sde_connector.c
+@@ -1272,6 +1272,8 @@ int sde_connector_clk_ctrl(struct drm_connector *connector, bool enable)
+ 	return rc;
+ }
+ 
++static void sde_connector_unregister_esd_irq(struct sde_connector *c_conn);
++
+ void sde_connector_destroy(struct drm_connector *connector)
+ {
+ 	struct sde_connector *c_conn;
+@@ -1283,6 +1285,8 @@ void sde_connector_destroy(struct drm_connector *connector)
+ 
+ 	c_conn = to_sde_connector(connector);
+ 
++	sde_connector_unregister_esd_irq(c_conn);
++
+ 	/* cancel if any pending esd work */
+ 	sde_connector_schedule_status_work(connector, false);
+ 
+@@ -2867,6 +2871,11 @@ static irqreturn_t sde_connector_esd_err_irq(int irq, void *data)
+ 		mutex_unlock(&panel->panel_lock);
+ 		return IRQ_HANDLED;
+ 	}
++	/* Both error lines can assert for the same panel fault. */
++	if (atomic_xchg(&panel->esd_recovery_pending, 1)) {
++		mutex_unlock(&panel->panel_lock);
++		return IRQ_HANDLED;
++	}
+ 	mutex_unlock(&panel->panel_lock);
+ 
+ 	SDE_ERROR("%s panel error flag raised\n", display->display_type);
+@@ -2885,28 +2894,63 @@ static irqreturn_t sde_connector_esd_err_irq(int irq, void *data)
+ 	return IRQ_HANDLED;
+ }
+ 
+-static void sde_connector_register_esd_irq(struct sde_connector *c_conn)
++static void sde_connector_unregister_esd_irq(struct sde_connector *c_conn)
+ {
+ 	struct dsi_display *display = c_conn->display;
+ 	struct dsi_panel *panel;
+-	int rc;
++	int irqs[2] = { 0 };
++	int i;
+ 
+ 	if (c_conn->connector_type != DRM_MODE_CONNECTOR_DSI || !display ||
+ 	    !display->panel)
+ 		return;
+ 
+ 	panel = display->panel;
+-	if (!panel->mi.esd_irq)
++	mutex_lock(&panel->panel_lock);
++	dsi_panel_mi_esd_irq_ctrl(panel, false);
++	for (i = 0; i < ARRAY_SIZE(panel->mi.esd_irqs); i++) {
++		struct dsi_panel_mi_esd_irq *esd = &panel->mi.esd_irqs[i];
++
++		if (!esd->registered)
++			continue;
++		irqs[i] = esd->irq;
++		esd->registered = false;
++	}
++	mutex_unlock(&panel->panel_lock);
++
++	/* IRQ threads take panel_lock, so drain them after dropping it. */
++	for (i = 0; i < ARRAY_SIZE(irqs); i++)
++		if (irqs[i])
++			devm_free_irq(c_conn->base.dev->dev, irqs[i], c_conn);
++}
++
++static void sde_connector_register_esd_irq(struct sde_connector *c_conn)
++{
++	struct dsi_display *display = c_conn->display;
++	struct dsi_panel *panel;
++	int i, rc;
++
++	if (c_conn->connector_type != DRM_MODE_CONNECTOR_DSI || !display ||
++	    !display->panel)
+ 		return;
+ 
+-	irq_set_status_flags(panel->mi.esd_irq, IRQ_NOAUTOEN);
+-	rc = devm_request_threaded_irq(c_conn->base.dev->dev, panel->mi.esd_irq,
+-			NULL, sde_connector_esd_err_irq,
+-			panel->mi.esd_irq_flags | IRQF_ONESHOT,
+-			"esd_err_irq", c_conn);
+-	if (rc) {
+-		SDE_ERROR("failed to request esd irq, rc=%d\n", rc);
+-		panel->mi.esd_irq = 0;
++	panel = display->panel;
++	for (i = 0; i < ARRAY_SIZE(panel->mi.esd_irqs); i++) {
++		struct dsi_panel_mi_esd_irq *esd = &panel->mi.esd_irqs[i];
++
++		if (!esd->irq)
++			continue;
++
++		rc = devm_request_threaded_irq(c_conn->base.dev->dev, esd->irq,
++				NULL, sde_connector_esd_err_irq,
++				esd->flags | IRQF_ONESHOT | IRQF_NO_AUTOEN,
++				"esd_err_irq", c_conn);
++		if (rc) {
++			SDE_ERROR("failed to request esd irq %d, rc=%d\n", esd->irq, rc);
++			sde_connector_unregister_esd_irq(c_conn);
++			return;
++		}
++		esd->registered = true;
+ 	}
+ }
+ 
+-- 
+2.56.1
+

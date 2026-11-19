@@ -1,0 +1,86 @@
+From 4ce329b9df5de5db7f2591179e53992bd584d192 Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 00:32:52 +0800
+Subject: [PATCH 03/13] soc: qcom: Synchronize panel notifier removal
+
+Wait for in-flight callbacks before unregister returns so touch and keyboard clients can safely release their private data. Callbacks remain outside the entry mutex.
+
+Source-commit: 413b8f27d4dbe382e182569d7c4235ae6b4fbe5d
+
+Assisted-by: LLM
+---
+ drivers/soc/qcom/panel_event_notifier.c | 16 ++++++++++++++--
+ 1 file changed, 14 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/soc/qcom/panel_event_notifier.c b/drivers/soc/qcom/panel_event_notifier.c
+index 94591a00501b12bb8f824c5588d3ff86fb21ee34..5e8ab7cbd7a2da0fb08617b64358c6bf21652680 100644
+--- a/drivers/soc/qcom/panel_event_notifier.c
++++ b/drivers/soc/qcom/panel_event_notifier.c
+@@ -8,6 +8,7 @@
+ #include <linux/mutex.h>
+ #include <linux/module.h>
+ #include <linux/soc/qcom/panel_event_notifier.h>
++#include <linux/srcu.h>
+ 
+ struct panel_event_notifier_entry {
+ 	panel_event_notifier_handler handler;
+@@ -17,6 +18,7 @@ struct panel_event_notifier_entry {
+ };
+ 
+ static DEFINE_MUTEX(panel_event_notifier_entries_lock);
++DEFINE_STATIC_SRCU(panel_event_notifier_srcu);
+ static struct panel_event_notifier_entry
+ 		panel_event_notifier_entries[PANEL_EVENT_NOTIFIER_CLIENT_MAX];
+ 
+@@ -92,6 +94,8 @@ EXPORT_SYMBOL(panel_event_notifier_register);
+  * panel_event_notifier_unregister: responsible for unregistering clients.
+  *
+  * @cookie: cookie used for unregistering client.
++ *
++ * Waits for active callbacks; must not be called from a notifier callback.
+  */
+ void panel_event_notifier_unregister(void *cookie)
+ {
+@@ -106,6 +110,9 @@ void panel_event_notifier_unregister(void *cookie)
+ 	entry->pvt_data = NULL;
+ 	entry->tag = PANEL_EVENT_NOTIFICATION_NONE;
+ 	mutex_unlock(&panel_event_notifier_entries_lock);
++
++	/* Wait until callbacks that captured the old private data have exited. */
++	synchronize_srcu(&panel_event_notifier_srcu);
+ }
+ EXPORT_SYMBOL(panel_event_notifier_unregister);
+ 
+@@ -128,15 +135,19 @@ void panel_event_notification_trigger(enum panel_event_notifier_tag tag,
+ {
+ 	struct panel_event_notifier_entry *entry;
+ 	panel_event_notifier_handler handler = NULL;
+-	void *pvt_data;
++	void *pvt_data = NULL;
++	int srcu_idx;
+ 	int i;
+ 
+-	if (!panel_event_notifier_tag_valid(tag)) {
++	if (!panel_event_notifier_tag_valid(tag) || !notification) {
+ 		pr_err("Invalid panel notifier tag\n");
+ 		return;
+ 	}
+ 
++	srcu_idx = srcu_read_lock(&panel_event_notifier_srcu);
+ 	for (i = 0; i < PANEL_EVENT_NOTIFIER_CLIENT_MAX; i++) {
++		handler = NULL;
++		pvt_data = NULL;
+ 		mutex_lock(&panel_event_notifier_entries_lock);
+ 		entry = &panel_event_notifier_entries[i];
+ 		if (notification->panel != entry->panel) {
+@@ -163,6 +174,7 @@ void panel_event_notification_trigger(enum panel_event_notifier_tag tag,
+ 			handler(tag, notification, pvt_data);
+ 
+ 	}
++	srcu_read_unlock(&panel_event_notifier_srcu, srcu_idx);
+ }
+ EXPORT_SYMBOL(panel_event_notification_trigger);
+ 
+-- 
+2.56.1
+

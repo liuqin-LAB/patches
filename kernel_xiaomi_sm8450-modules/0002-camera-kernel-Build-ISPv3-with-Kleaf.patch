@@ -1,0 +1,51 @@
+From d7729d31753eb591d435ba66810c629a10082d2f Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 14:39:46 +0800
+Subject: [PATCH 2/9] camera-kernel: Build ISPv3 with Kleaf
+
+With CONFIG_ISPV3 enabled, camera_main.c includes cam_ispv3_dev.h
+and references the ISPv3 init and exit functions. The DDK rule
+lacks both the include path and the two sources that provide
+those functions, although the legacy Kbuild already links them.
+
+Add the ISPv3 header directory and select both sources for
+CONFIG_ISPV3=y or m.
+
+Signed-off-by: ltdq <cyzi7777@163.com>
+---
+ qcom/opensource/camera-kernel/BUILD.bazel        | 1 +
+ qcom/opensource/camera-kernel/camera_modules.bzl | 6 ++++++
+ 2 files changed, 7 insertions(+)
+
+diff --git a/qcom/opensource/camera-kernel/BUILD.bazel b/qcom/opensource/camera-kernel/BUILD.bazel
+index 66604819e229951cc9b70b2924ffc93aeb376f43..23f47afac618eced8e73587c1695a31dbed2ba61 100644
+--- a/qcom/opensource/camera-kernel/BUILD.bazel
++++ b/qcom/opensource/camera-kernel/BUILD.bazel
+@@ -101,6 +101,7 @@ driver_includes = [
+     "drivers/cam_sensor_module/cam_csiphy/include",
+     "drivers/cam_sensor_module/cam_eeprom",
+     "drivers/cam_sensor_module/cam_flash",
++    "drivers/cam_sensor_module/cam_ispv3",
+     "drivers/cam_sensor_module/cam_ois",
+     "drivers/cam_sensor_module/cam_res_mgr",
+     "drivers/cam_sensor_module/cam_sensor",
+diff --git a/qcom/opensource/camera-kernel/camera_modules.bzl b/qcom/opensource/camera-kernel/camera_modules.bzl
+index 93ef7cf1b18b7ea6dee0443e1584ac38a8419a3c..b34be2263eb40fa021b27a7a5d392a8f782f71b8 100644
+--- a/qcom/opensource/camera-kernel/camera_modules.bzl
++++ b/qcom/opensource/camera-kernel/camera_modules.bzl
+@@ -221,6 +221,12 @@ def _define_module(target, variant):
+                     "drivers/cam_sensor_module/cam_flash/cam_flash_soc.c",
+                 ],
+             },
++            "CONFIG_ISPV3": {
++                True: [
++                    "drivers/cam_sensor_module/cam_ispv3/cam_ispv3_dev.c",
++                    "drivers/cam_sensor_module/cam_ispv3/cam_ispv3_core.c",
++                ],
++            },
+             "CONFIG_SPECTRA_CUSTOM": {
+                 True: [
+                     "drivers/cam_cust/cam_custom_hw_mgr/cam_custom_hw1/cam_custom_sub_mod_soc.c",
+-- 
+2.56.1
+

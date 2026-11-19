@@ -1,0 +1,48 @@
+From 6f9e68f14cd1cd8a5ded1a98ddade0150944356b Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 22:11:18 +0800
+Subject: [PATCH 2/2] liuqin: Install stock display configurations
+
+Regenerate the copy list and install the CSOT and Tianma calibration
+files under the physical display IDs on port 130 in product/etc/displayconfig.
+---
+ liuqin-vendor.mk                                              | 4 ++--
+ .../etc/displayconfig/display_id_4630947141052476290.xml}     | 0
+ .../etc/displayconfig/display_id_4630947200012256898.xml}     | 0
+ 3 files changed, 2 insertions(+), 2 deletions(-)
+ rename proprietary/{vendor/etc/displayconfig/display_id_4630947141052476289.xml => product/etc/displayconfig/display_id_4630947141052476290.xml} (100%)
+ rename proprietary/{vendor/etc/displayconfig/display_id_4630947200012256897.xml => product/etc/displayconfig/display_id_4630947200012256898.xml} (100%)
+
+diff --git a/liuqin-vendor.mk b/liuqin-vendor.mk
+index 15f188b7e9791adf6feed11e0dbccc4a043e9ab6..0fdf4f8faed5b43ca05045cf7188ce6bf6cfbf02 100644
+--- a/liuqin-vendor.mk
++++ b/liuqin-vendor.mk
+@@ -6,6 +6,8 @@ PRODUCT_SOONG_NAMESPACES += \
+     vendor/xiaomi/liuqin
+ 
+ PRODUCT_COPY_FILES += \
++    vendor/xiaomi/liuqin/proprietary/product/etc/displayconfig/display_id_4630947141052476290.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/displayconfig/display_id_4630947141052476290.xml \
++    vendor/xiaomi/liuqin/proprietary/product/etc/displayconfig/display_id_4630947200012256898.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/displayconfig/display_id_4630947200012256898.xml \
+     vendor/xiaomi/liuqin/proprietary/vendor/etc/Keyboard_Upgrade_0x01.bin:$(TARGET_COPY_OUT_VENDOR)/etc/Keyboard_Upgrade_0x01.bin \
+     vendor/xiaomi/liuqin/proprietary/vendor/etc/Keyboard_Upgrade_0x02.bin:$(TARGET_COPY_OUT_VENDOR)/etc/Keyboard_Upgrade_0x02.bin \
+     vendor/xiaomi/liuqin/proprietary/vendor/etc/Keyboard_Upgrade_0x20.bin:$(TARGET_COPY_OUT_VENDOR)/etc/Keyboard_Upgrade_0x20.bin \
+@@ -135,8 +137,6 @@ PRODUCT_COPY_FILES += \
+     vendor/xiaomi/liuqin/proprietary/vendor/etc/camera/xiaomiSceneDetection.xml:$(TARGET_COPY_OUT_VENDOR)/etc/camera/xiaomiSceneDetection.xml \
+     vendor/xiaomi/liuqin/proprietary/vendor/etc/display/qdcm_calib_data_xiaomi_m81_36_02_0a_dualdsi_dsc_lcd_video_panel.json:$(TARGET_COPY_OUT_VENDOR)/etc/display/qdcm_calib_data_xiaomi_m81_36_02_0a_dualdsi_dsc_lcd_video_panel.json \
+     vendor/xiaomi/liuqin/proprietary/vendor/etc/display/qdcm_calib_data_xiaomi_m81_42_02_0b_dualdsi_dsc_lcd_video_panel.json:$(TARGET_COPY_OUT_VENDOR)/etc/display/qdcm_calib_data_xiaomi_m81_42_02_0b_dualdsi_dsc_lcd_video_panel.json \
+-    vendor/xiaomi/liuqin/proprietary/vendor/etc/displayconfig/display_id_4630947141052476289.xml:$(TARGET_COPY_OUT_VENDOR)/etc/displayconfig/display_id_4630947141052476289.xml \
+-    vendor/xiaomi/liuqin/proprietary/vendor/etc/displayconfig/display_id_4630947200012256897.xml:$(TARGET_COPY_OUT_VENDOR)/etc/displayconfig/display_id_4630947200012256897.xml \
+     vendor/xiaomi/liuqin/proprietary/vendor/etc/init/hw/init.batterysecret.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.batterysecret.rc \
+     vendor/xiaomi/liuqin/proprietary/vendor/etc/sensors/config/lsm6dso_0.json:$(TARGET_COPY_OUT_VENDOR)/etc/sensors/config/lsm6dso_0.json \
+     vendor/xiaomi/liuqin/proprietary/vendor/etc/sensors/config/qsh_camera.json:$(TARGET_COPY_OUT_VENDOR)/etc/sensors/config/qsh_camera.json \
+diff --git a/proprietary/vendor/etc/displayconfig/display_id_4630947141052476289.xml b/proprietary/product/etc/displayconfig/display_id_4630947141052476290.xml
+similarity index 100%
+rename from proprietary/vendor/etc/displayconfig/display_id_4630947141052476289.xml
+rename to proprietary/product/etc/displayconfig/display_id_4630947141052476290.xml
+diff --git a/proprietary/vendor/etc/displayconfig/display_id_4630947200012256897.xml b/proprietary/product/etc/displayconfig/display_id_4630947200012256898.xml
+similarity index 100%
+rename from proprietary/vendor/etc/displayconfig/display_id_4630947200012256897.xml
+rename to proprietary/product/etc/displayconfig/display_id_4630947200012256898.xml
+-- 
+2.56.1
+

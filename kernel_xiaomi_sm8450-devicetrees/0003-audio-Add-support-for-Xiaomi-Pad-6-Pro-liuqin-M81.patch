@@ -1,0 +1,82 @@
+From c86bd797a710cdae841ccb889cde6be2dd9cec77 Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 00:34:03 +0800
+Subject: [PATCH 3/6] audio: Add support for Xiaomi Pad 6 Pro (liuqin|M81)
+
+Include the tablet audio configuration from the board overlay, keeping the UART switch GPIO and disabling unused SoundWire haptics.
+
+Source-commit: ea94759a7c6a9b9e39b52b4ab9809ac0aa075cc5
+Signed-off-by: ltdq <cyzi7777@163.com>
+---
+ qcom/audio/liuqin-audio.dtsi          | 45 +++++++++++++++++++++++++++
+ qcom/liuqin-sm8475-pm8008-overlay.dts |  2 ++
+ 2 files changed, 47 insertions(+)
+ create mode 100644 qcom/audio/liuqin-audio.dtsi
+
+diff --git a/qcom/audio/liuqin-audio.dtsi b/qcom/audio/liuqin-audio.dtsi
+new file mode 100644
+index 0000000000000000000000000000000000000000..5df4fe8d08f0d5a74762b5428821c31f5a126332
+--- /dev/null
++++ b/qcom/audio/liuqin-audio.dtsi
+@@ -0,0 +1,45 @@
++#include "xiaomi-sm8450-common.dtsi"
++
++&soc {
++	sbu_uart_en: msm_cdc_pinctrl@12 {
++		compatible = "qcom,msm-cdc-pinctrl";
++		pinctrl-names = "aud_active", "aud_sleep";
++		pinctrl-0 = <&sbu_uart_en_active_liuqin>;
++		pinctrl-1 = <&sbu_uart_en_idle_liuqin>;
++		#gpio-cells = <0>;
++	};
++};
++
++&tlmm {
++	sbu_uart_en_idle_liuqin: uart_audio_en_idle_liuqin {
++		mux {
++			pins = "gpio12";
++			function = "gpio";
++		};
++
++		config {
++			pins = "gpio12";
++			drive-strength = <2>;
++			bias-pull-down;
++			output-low;
++		};
++	};
++
++	sbu_uart_en_active_liuqin: uart_audio_en_active_liuqin {
++		mux {
++			pins = "gpio12";
++			function = "gpio";
++		};
++
++		config {
++			pins = "gpio12";
++			drive-strength = <2>;
++			bias-disable;
++			output-high;
++		};
++	};
++};
++
++&swr_haptics {
++	status = "disabled";
++};
+diff --git a/qcom/liuqin-sm8475-pm8008-overlay.dts b/qcom/liuqin-sm8475-pm8008-overlay.dts
+index ceb76a13156e4b79d812c58cf6e0666ac2cfc389..5cb1d63981ffb6eb465c575c68e76bd56e845016 100644
+--- a/qcom/liuqin-sm8475-pm8008-overlay.dts
++++ b/qcom/liuqin-sm8475-pm8008-overlay.dts
+@@ -17,6 +17,8 @@
+ 	status = "disabled";
+ };
+ 
++#include "audio/liuqin-audio.dtsi"
++
+ / {
+ 	model = "Liuqin based on Qualcomm Technologies, Inc SM8475";
+ 	compatible = "qcom,cape-mtp", "qcom,cape", "qcom,mtp";
+-- 
+2.56.1
+

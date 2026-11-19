@@ -1,0 +1,64 @@
+From 04b46861ad9386cdc951aa6f01abb219a2557768 Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 00:41:30 +0800
+Subject: [PATCH 2/8] liuqin: Separate recovery and vendor module lists for
+ kernel 6.6
+
+Load the tablet input, backlight, fingerprint and ISPV3 modules from vendor_dlkm. Include backlight and input modules in the independent recovery list, whose common dependencies already include xiaomi_touch, qts and panel_event_notifier. Keep the common vendor_boot early-boot module set.
+---
+ BoardConfig.mk | 34 ++++++++++------------------------
+ 1 file changed, 10 insertions(+), 24 deletions(-)
+
+diff --git a/BoardConfig.mk b/BoardConfig.mk
+index a435977a233be6c97b0ae025f17d8cf3db54f280..7b1ea390616b6f697d371330d5fb030cc926f3fd 100644
+--- a/BoardConfig.mk
++++ b/BoardConfig.mk
+@@ -27,35 +27,21 @@ BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/vendor
+ DEVICE_FRAMEWORK_COMPATIBILITY_MATRIX_FILE += \
+     $(DEVICE_PATH)/framework_compatibility_matrix.xml
+ 
+-# Audio
+-AUDIO_FEATURE_ENABLED_CIRRUS_CALIBRATION_RESISTANCE := true
+-
+-# Kernel
+-device_second_stage_modules := \
+-    fpc1552.ko \
++# Kernel modules
++liuqin_vendor_modules := \
++    ktz8866.ko \
++    nanosic_driver.ko \
+     nt36532_touch.ko \
+-    nanosic_driver.ko
+-
+-device_vendor_dlkm_exclusive_modules := \
+     ispv3_cam_dev.ko \
+     ispv3_mfd_dev.ko
+ 
+-liuqin_incompatible_kernel_modules := \
+-    fpc1540.ko
+-
+-BOARD_VENDOR_RAMDISK_RECOVERY_KERNEL_MODULES_LOAD := \
+-    $(filter-out $(liuqin_incompatible_kernel_modules) $(device_second_stage_modules),$(BOARD_VENDOR_RAMDISK_RECOVERY_KERNEL_MODULES_LOAD))
+-BOARD_VENDOR_KERNEL_MODULES_LOAD := \
+-    $(filter-out $(liuqin_incompatible_kernel_modules) $(device_second_stage_modules),$(BOARD_VENDOR_KERNEL_MODULES_LOAD))
+-BOOT_KERNEL_MODULES := \
+-    $(filter-out $(liuqin_incompatible_kernel_modules) $(device_second_stage_modules),$(BOOT_KERNEL_MODULES))
+-
+-BOARD_VENDOR_RAMDISK_RECOVERY_KERNEL_MODULES_LOAD += $(device_second_stage_modules)
+-BOARD_VENDOR_KERNEL_MODULES_LOAD += \
+-    $(device_second_stage_modules) \
+-    $(device_vendor_dlkm_exclusive_modules)
++BOARD_VENDOR_KERNEL_MODULES_LOAD += $(liuqin_vendor_modules)
+ 
+-BOOT_KERNEL_MODULES += $(device_second_stage_modules)
++BOARD_RECOVERY_KERNEL_MODULES_LOAD += \
++    ktz8866.ko \
++    nanosic_driver.ko \
++    nt36532_touch.ko
++RECOVERY_KERNEL_MODULES := $(BOARD_RECOVERY_KERNEL_MODULES_LOAD)
+ 
+ # Properties
+ TARGET_ODM_PROP += $(DEVICE_PATH)/properties/odm.prop
+-- 
+2.56.1
+

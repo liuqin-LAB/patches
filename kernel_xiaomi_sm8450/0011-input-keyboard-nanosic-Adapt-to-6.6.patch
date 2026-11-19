@@ -1,0 +1,154 @@
+From 79a0e0e7369e571ff28aeb7c1f8653c8aabf998a Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 00:42:52 +0800
+Subject: [PATCH 11/13] input: keyboard: nanosic: Adapt to 6.6
+
+Update the I2C probe/remove and class APIs and use the public GPIO number lookup. Keep the MCU IRQ rising-edge triggered with IRQF_ONESHOT, with wake handled by the existing PM callbacks.
+
+Connect the keyboard Kconfig, declare its HID/panel dependencies and handle notifier registration errors before exposing nanodev0.
+
+Assisted-by: LLM
+---
+ drivers/input/keyboard/Kconfig                |  2 ++
+ drivers/input/keyboard/nanosic_driver/Kconfig |  3 +-
+ .../keyboard/nanosic_driver/nano_chardev.c    |  4 +--
+ .../keyboard/nanosic_driver/nano_driver.c     | 34 +++++++++----------
+ 4 files changed, 23 insertions(+), 20 deletions(-)
+
+diff --git a/drivers/input/keyboard/Kconfig b/drivers/input/keyboard/Kconfig
+index 1d0c5f4c0f99e07711248bb2d28f9e0bd49521d7..076f32f2e6645659d82200cfc889c8526298a27d 100644
+--- a/drivers/input/keyboard/Kconfig
++++ b/drivers/input/keyboard/Kconfig
+@@ -809,4 +809,6 @@ config KEYBOARD_CYPRESS_SF
+ 	  To compile this driver as a module, choose M here: the
+ 	  module will be called cypress-sf.
+ 
++source "drivers/input/keyboard/nanosic_driver/Kconfig"
++
+ endif
+diff --git a/drivers/input/keyboard/nanosic_driver/Kconfig b/drivers/input/keyboard/nanosic_driver/Kconfig
+index e4fc1aa686793c9fc4e90df3998defdcd4a03d0e..3f80f05a4decc7fd56b90c31acd99cff064d8a74 100644
+--- a/drivers/input/keyboard/nanosic_driver/Kconfig
++++ b/drivers/input/keyboard/nanosic_driver/Kconfig
+@@ -1,7 +1,8 @@
+ # SPDX-License-Identifier: GPL-2.0
+ config KEYBOARD_NANO_8030
+ 	tristate "Nanosic 8030 Keyboard"
+-	depends on I2C
++	depends on I2C && OF && GPIOLIB && HID
++	depends on DRM && QCOM_PANEL_EVENT_NOTIFIER
+ 	help
+ 	  Say Y here if you have Nanosic 8030 I2C Keyboard.
+ 
+diff --git a/drivers/input/keyboard/nanosic_driver/nano_chardev.c b/drivers/input/keyboard/nanosic_driver/nano_chardev.c
+index 21394fe88ebd761a9d7cd7c19a7a253c3478ca5b..2b98723356fb326c4ddb05cffa0a29093c1f31e3 100644
+--- a/drivers/input/keyboard/nanosic_driver/nano_chardev.c
++++ b/drivers/input/keyboard/nanosic_driver/nano_chardev.c
+@@ -581,7 +581,7 @@ Nanosic_chardev_fops_ioctl(struct file *file, unsigned int cmd, unsigned long ar
+  ** */
+ static char *
+ Nanosic_chardev_devnode(
+-    struct device *dev,
++    const struct device *dev,
+     umode_t *mode
+ )
+ {
+@@ -688,7 +688,7 @@ Nanosic_chardev_register(void)
+     }
+ 
+     /* Step 1.2: Create the class */
+-    nanosic_cdev_class = class_create(THIS_MODULE, DRV_TOKEN);
++    nanosic_cdev_class = class_create(DRV_TOKEN);
+     if (IS_ERR(nanosic_cdev_class)) {
+         ret = PTR_ERR(nanosic_cdev_class);
+         nanosic_cdev_class = NULL;
+diff --git a/drivers/input/keyboard/nanosic_driver/nano_driver.c b/drivers/input/keyboard/nanosic_driver/nano_driver.c
+index 5795afe43d8ab95e7dcaf01089cf933a23d35448..e16026820d7551da0e5230962cc689159e46ca18 100644
+--- a/drivers/input/keyboard/nanosic_driver/nano_driver.c
++++ b/drivers/input/keyboard/nanosic_driver/nano_driver.c
+@@ -107,12 +107,12 @@ static int keyboard_check_panel(struct device_node *np)
+     return -ENODEV;
+ }
+ 
+-static int nanosic_803_probe(struct i2c_client *client, const struct i2c_device_id *id)
++static int nanosic_803_probe(struct i2c_client *client)
+ {
+     int ret=0;
+     struct device_node* of_node;
+     int irq_pin=-1;
+-    u32 irq_flags = IRQF_TRIGGER_FALLING | IRQF_ONESHOT;
++    u32 irq_flags = IRQF_TRIGGER_RISING | IRQF_ONESHOT;
+     int reset_pin=-1;
+     int status_pin=-1;
+     int vdd_pin=-1;
+@@ -142,19 +142,18 @@ static int nanosic_803_probe(struct i2c_client *client, const struct i2c_device_
+         return -ENODEV;
+     }
+ 
+-    irq_pin = of_get_named_gpio_flags(of_node, "irq_pin", 0,
+-                                      (enum of_gpio_flags *)&irq_flags);
++    irq_pin = of_get_named_gpio(of_node, "irq_pin", 0);
+     dbgprint(ALERT_LEVEL,"irq_pin=%d,irq_flags=%d\n", irq_pin,irq_flags);
+-    reset_pin = of_get_named_gpio_flags(of_node, "reset_pin", 0, NULL);
++    reset_pin = of_get_named_gpio(of_node, "reset_pin", 0);
+     dbgprint(ALERT_LEVEL,"reset_pin=%d\n", reset_pin);
+-    status_pin = of_get_named_gpio_flags(of_node, "status_pin", 0, NULL);
++    status_pin = of_get_named_gpio(of_node, "status_pin", 0);
+     dbgprint(ALERT_LEVEL,"status_pin=%d\n", status_pin);
+-    vdd_pin = of_get_named_gpio_flags(of_node, "vdd_pin", 0, NULL);
++    vdd_pin = of_get_named_gpio(of_node, "vdd_pin", 0);
+     dbgprint(ALERT_LEVEL,"vdd_pin=%d\n", vdd_pin);
+-    sleep_pin = of_get_named_gpio_flags(of_node, "sleep_pin", 0, NULL);
++    sleep_pin = of_get_named_gpio(of_node, "sleep_pin", 0);
+     dbgprint(ALERT_LEVEL,"sleep_pin=%d\n", sleep_pin);
+-    gpio_hall_n_pin = of_get_named_gpio_flags(of_node, "hall_n_pin", 0, NULL);
+-    gpio_hall_s_pin = of_get_named_gpio_flags(of_node, "hall_s_pin", 0, NULL);
++    gpio_hall_n_pin = of_get_named_gpio(of_node, "hall_n_pin", 0);
++    gpio_hall_s_pin = of_get_named_gpio(of_node, "hall_s_pin", 0);
+     dbgprint(ALERT_LEVEL,"hall_n_pin=%d,hall_s_pin=%d\n",
+              gpio_hall_n_pin, gpio_hall_s_pin);
+ 
+@@ -246,13 +245,13 @@ static int nanosic_803_probe(struct i2c_client *client, const struct i2c_device_
+     return ret < 0 ? ret : -ENODEV;
+ }
+ 
+-static int nanosic_803_remove(struct i2c_client *client)
++static void nanosic_803_remove(struct i2c_client *client)
+ {
+     struct nano_i2c_client* I2client=NULL;
+ 
+     dbgprint(ALERT_LEVEL,"remove\n");
+     if(initial == false)
+-        return 0;
++        return;
+     initial = false;
+ 
+     I2client = i2c_get_clientdata(client);
+@@ -291,7 +290,7 @@ static int nanosic_803_remove(struct i2c_client *client)
+ 
+     dbgprint(ALERT_LEVEL,"remove nanosic driver\n");
+ 
+-    return 0;
++    return;
+ }
+ 
+ static const struct of_device_id nanosic_803_of_match[] = {
+@@ -334,10 +333,11 @@ static int xiaomi_keyboard_init(struct nano_i2c_client* i2c_client)
+                                                                active_panel,
+                                                                keyboard_drm_notifier_callback,
+                                                                (void *)mdata);
+-        if (!mdata->notifier_cookie) {
+-            dbgprint(ALERT_LEVEL,"xiaomi_keyboard_init:register drm_notifier failed. cookie=%s\n",
+-                     (char *)mdata->notifier_cookie);
+-            ret = -ENODEV;
++        if (IS_ERR(mdata->notifier_cookie)) {
++            dbgprint(ALERT_LEVEL,"xiaomi_keyboard_init:register drm_notifier failed: %ld\n",
++                     PTR_ERR(mdata->notifier_cookie));
++            ret = PTR_ERR(mdata->notifier_cookie);
++            mdata->notifier_cookie = NULL;
+             goto err_destroy_workqueue;
+         }
+     }
+-- 
+2.56.1
+

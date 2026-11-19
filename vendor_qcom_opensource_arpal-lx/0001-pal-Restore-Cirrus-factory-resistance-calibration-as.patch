@@ -1,0 +1,231 @@
+From 5572b95e609c4c1732e2bb1c6149786940d4d79c Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 01:03:38 +0800
+Subject: [PATCH] pal: Restore Cirrus factory resistance calibration as a
+ product option
+
+Apply persisted calibration after the hardware sound card is found. Preserve mono, stereo and alternate four-channel layouts, including liuqin TL/TR/BL/BR, and keep the path disabled by default.
+
+Validate the file length and all resistance values before touching controls. Reopen a dedicated tinyalsa mixer for each readiness retry because its control list is cached at open. Report completion only after every channel is written.
+
+Based-on: aa9e27c72e2069520720db7bbd5fd1c30acbff16 (Arian)
+
+Source-commit: b34dc6fce5712203fe5bfefbe4a0d8c66ef042d9
+
+Source-commit: 56ffcd7f4520845dd451b8cb7e1525d7f20d3a80
+
+Source-commit: 8f55cc472849ab0799ed41e95e9c4ecc4eff0002
+---
+ Android.bp                               |   8 +-
+ resource_manager/src/ResourceManager.cpp |  18 ++++
+ utils/inc/CirrusCalibration.h            |   9 ++
+ utils/src/CirrusCalibration.cpp          | 117 +++++++++++++++++++++++
+ 4 files changed, 151 insertions(+), 1 deletion(-)
+ create mode 100644 utils/inc/CirrusCalibration.h
+ create mode 100644 utils/src/CirrusCalibration.cpp
+
+diff --git a/Android.bp b/Android.bp
+index 858f2797eb8060f37b724baabf4e536f93804312..18dfde7baf78829d11eab2369692aea9e6905693 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -34,6 +34,9 @@ cc_library_shared {
+     ] + select(soong_config_variable("qtiaudio", "pal_spkr_protection_path"), {
+         any @ path: ["-DPAL_SP_TEMP_PATH=\"" + path + "\""],
+         default: ["-DPAL_SP_TEMP_PATH=\"/data/vendor/audio/audio.cal\""],
++    }) + select(soong_config_variable("qtiaudio", "pal_cirrus_calibration"), {
++        true: ["-DPAL_CIRRUS_CALIBRATION"],
++        default: [],
+     }),
+ 
+     cppflags: [
+@@ -97,7 +100,10 @@ cc_library_shared {
+         "utils/src/SoundTriggerPlatformInfo.cpp",
+         "utils/src/SoundTriggerUtils.cpp",
+         "utils/src/SoundTriggerXmlParser.cpp",
+-    ],
++    ] + select(soong_config_variable("qtiaudio", "pal_cirrus_calibration"), {
++        true: ["utils/src/CirrusCalibration.cpp"],
++        default: [],
++    }),
+ 
+     export_include_dirs: ["inc"],
+ 
+diff --git a/resource_manager/src/ResourceManager.cpp b/resource_manager/src/ResourceManager.cpp
+index 29c26c1e22e4865c494b11841e3be317fc1ae621..250a95aeb54fa032bb80e3cc61afdb0d7f3ac7ac 100644
+--- a/resource_manager/src/ResourceManager.cpp
++++ b/resource_manager/src/ResourceManager.cpp
+@@ -33,6 +33,9 @@
+ 
+ #define LOG_TAG "PAL: ResourceManager"
+ #include "ResourceManager.h"
++#ifdef PAL_CIRRUS_CALIBRATION
++#include "CirrusCalibration.h"
++#endif
+ #include "Session.h"
+ #include "Device.h"
+ #include "Stream.h"
+@@ -1295,6 +1298,21 @@ int ResourceManager::init_audio()
+         goto exit;
+     }
+ 
++#ifdef PAL_CIRRUS_CALIBRATION
++    mixer_close(audio_hw_mixer);
++    audio_hw_mixer = nullptr;
++    status = applyCirrusCalibration(snd_hw_card);
++    if (status) {
++        PAL_ERR(LOG_TAG, "Cirrus calibration failed: %d; continuing audio initialization", status);
++    }
++    status = 0;
++    audio_hw_mixer = mixer_open(snd_hw_card);
++    if (!audio_hw_mixer) {
++        status = -ENODEV;
++        goto exit;
++    }
++#endif
++
+     audio_virt_mixer = mixer_open(snd_virt_card);
+     if(!audio_virt_mixer) {
+         PAL_ERR(LOG_TAG, "Error: %d virtual audio mixer open failure", -EIO);
+diff --git a/utils/inc/CirrusCalibration.h b/utils/inc/CirrusCalibration.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..4d28eabfe9b2a3dc092d4af0f3c84aa3dfc66a2c
+--- /dev/null
++++ b/utils/inc/CirrusCalibration.h
+@@ -0,0 +1,9 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++#pragma once
++
++int applyCirrusCalibration(unsigned int card,
++                           const char* path = "/mnt/vendor/persist/audio/crus_calr.bin");
+diff --git a/utils/src/CirrusCalibration.cpp b/utils/src/CirrusCalibration.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..1120a77ffe58189a46bda5648c617804f35a1903
+--- /dev/null
++++ b/utils/src/CirrusCalibration.cpp
+@@ -0,0 +1,117 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++#define LOG_TAG "PAL_CirrusCalibration"
++
++#include "CirrusCalibration.h"
++
++#include <array>
++#include <cerrno>
++#include <cstdint>
++#include <cstdio>
++#include <cstring>
++#include <memory>
++#include <string>
++#include <vector>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <cutils/properties.h>
++#include <log/log.h>
++#include <tinyalsa/asoundlib.h>
++
++int applyCirrusCalibration(unsigned int card, const char* path) {
++    constexpr unsigned int maxChannels = 4;
++    constexpr uint32_t minResistance = 7728;
++    constexpr uint32_t maxResistance = 10454;
++    std::array<uint32_t, maxChannels> resistance{};
++    std::unique_ptr<FILE, int (*)(FILE*)> file(fopen(path, "rb"), fclose);
++    if (!file) {
++        if (errno == ENOENT) {
++            return 0;
++        }
++        const int error = errno;
++        ALOGE("Cannot open %s: %s", path, strerror(error));
++        return -error;
++    }
++
++    struct stat info{};
++    if (fstat(fileno(file.get()), &info)) {
++        return -errno;
++    }
++    const auto channels = info.st_size / sizeof(uint32_t);
++    if (info.st_size % sizeof(uint32_t) ||
++        (channels != 1 && channels != 2 && channels != 4)) {
++        ALOGE("Invalid calibration length: %lld", static_cast<long long>(info.st_size));
++        return -EINVAL;
++    }
++    if (fread(resistance.data(), sizeof(uint32_t), channels, file.get()) != channels) {
++        ALOGE("Cannot read calibration values");
++        return -EIO;
++    }
++    for (unsigned int i = 0; i < channels; ++i) {
++        if (resistance[i] < minResistance || resistance[i] > maxResistance) {
++            ALOGE("Invalid resistance for channel %u: %u", i, resistance[i]);
++            return -EINVAL;
++        }
++    }
++
++    std::vector<std::vector<std::string>> layouts;
++    switch (channels) {
++    case 1:
++        layouts = {{"SPK "}};
++        break;
++    case 2:
++        layouts = {{"T ", "B "}};
++        break;
++    case 4:
++        layouts = {{"TL ", "TH ", "BL ", "BH "}, {"TL ", "TR ", "BL ", "BR "}};
++        break;
++    }
++
++    for (unsigned int attempt = 0; attempt < 300; ++attempt) {
++        // tinyalsa caches controls at open; reopen to observe late codec registration.
++        std::unique_ptr<struct mixer, decltype(&mixer_close)> mixer(mixer_open(card), mixer_close);
++        if (mixer) {
++            for (const auto& prefixes : layouts) {
++                std::array<struct mixer_ctl*, maxChannels> controls{};
++                unsigned int i;
++                for (i = 0; i < channels; ++i) {
++                    const std::string firmware = prefixes[i] + "DSP1 Firmware";
++                    if (!mixer_get_ctl_by_name(mixer.get(), firmware.c_str())) {
++                        break;
++                    }
++                    for (const char* suffix : {"Calibration Resistance", "DSP Set CAL_R"}) {
++                        const std::string name = prefixes[i] + suffix;
++                        controls[i] = mixer_get_ctl_by_name(mixer.get(), name.c_str());
++                        if (controls[i]) {
++                            break;
++                        }
++                    }
++                    if (!controls[i]) {
++                        break;
++                    }
++                }
++                if (i != channels) {
++                    continue;
++                }
++                for (i = 0; i < channels; ++i) {
++                    if (mixer_ctl_set_value(controls[i], 0, resistance[i])) {
++                        ALOGE("Cannot set resistance for channel %u", i);
++                        return -EIO;
++                    }
++                }
++                property_set("vendor.audio.crus.smartpa.inited", "true");
++                return 0;
++            }
++        }
++        mixer.reset();
++        if (attempt + 1 < 300) {
++            usleep(100000);
++        }
++    }
++    ALOGE("Cirrus mixer controls did not become ready");
++    return -ETIMEDOUT;
++}
+
+base-commit: b6964d9063f9d839af9a48f049fb247484410289
+-- 
+2.56.1
+

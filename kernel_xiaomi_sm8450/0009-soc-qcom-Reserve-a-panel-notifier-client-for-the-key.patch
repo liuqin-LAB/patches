@@ -1,0 +1,28 @@
+From c88f7082f9f6c2aefa6bb79e8a10b605811bbc1f Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 00:34:20 +0800
+Subject: [PATCH 09/13] soc: qcom: Reserve a panel notifier client for the
+ keyboard
+
+Source-commit: aa14a563b41d8ddc0abf535ed8ed3cbf96dedf7e
+
+Assisted-by: LLM
+---
+ include/linux/soc/qcom/panel_event_notifier.h | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/include/linux/soc/qcom/panel_event_notifier.h b/include/linux/soc/qcom/panel_event_notifier.h
+index c5594c7b1dd1c38129945b2340ee0342a9311ee7..29a14c0b532a5aac57995c1586301c6f009cd394 100755
+--- a/include/linux/soc/qcom/panel_event_notifier.h
++++ b/include/linux/soc/qcom/panel_event_notifier.h
+@@ -31,6 +31,7 @@ enum panel_event_notifier_client {
+ 	PANEL_EVENT_NOTIFIER_CLIENT_FINGERPRINT,
+ 	PANEL_EVENT_NOTIFIER_CLIENT_XIAOMI_TOUCH_PRIMARY,
+ 	PANEL_EVENT_NOTIFIER_CLIENT_XIAOMI_TOUCH_SECONDARY,
++	PANEL_EVENT_NOTIFIER_CLIENT_KEYBOARD,
+ 	PANEL_EVENT_NOTIFIER_CLIENT_MAX
+ };
+ 
+-- 
+2.56.1
+

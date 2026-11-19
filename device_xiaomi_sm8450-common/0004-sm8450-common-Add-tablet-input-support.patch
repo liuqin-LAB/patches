@@ -1,0 +1,131 @@
+From 2023777160ebc9e0061632e0c3b3d67dd97e7731 Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 00:36:40 +0800
+Subject: [PATCH 4/4] sm8450-common: Add tablet input support
+
+Keep module selection in the 6.6 kernel build. Grant the existing stylus and Nanosic userspace interfaces access and install FOD support only on phones.
+
+Source-commit: e464c5578ec7c6a38ffef3d4f72a7e8a47279f9f
+---
+ common.mk                                   | 11 ++++++++---
+ properties/vendor.prop                      |  4 ++--
+ rootdir/etc/init.xiaomi_sm8450.rc           | 13 ++++++-------
+ rootdir/etc/init.xiaomi_sm8450.touch-fod.rc | 13 +++++++++++++
+ rootdir/etc/ueventd.qcom.rc                 |  3 +++
+ 5 files changed, 32 insertions(+), 12 deletions(-)
+ create mode 100644 rootdir/etc/init.xiaomi_sm8450.touch-fod.rc
+
+diff --git a/common.mk b/common.mk
+index 4d47b7818782640140c1396fdd8b2665dc11f392..eb62fb5f6fa1a2fb09565606fba534ccce9f0e80 100644
+--- a/common.mk
++++ b/common.mk
+@@ -163,12 +163,12 @@ PRODUCT_PACKAGES += \
+ 
+ # Fingerprint
+ PRODUCT_PACKAGES += \
+-    android.hardware.biometrics.fingerprint-service.xiaomi \
+-    libudfpshandler:64
++    android.hardware.biometrics.fingerprint-service.xiaomi
+ 
+ ifeq ($(TARGET_HAS_UDFPS),true)
+ PRODUCT_PACKAGES += \
+-    FrameworksResUdfps
++    FrameworksResUdfps \
++    libudfpshandler:64
+ 
+ PRODUCT_VENDOR_PROPERTIES += \
+     ro.vendor.sensors.xiaomi.udfps=true
+@@ -479,6 +479,11 @@ PRODUCT_COPY_FILES += \
+ PRODUCT_COPY_FILES += \
+     $(LOCAL_PATH)/rootdir/etc/init.xiaomi_sm8450.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.xiaomi_sm8450.rc
+ 
++ifneq ($(TARGET_IS_TABLET),true)
++PRODUCT_COPY_FILES += \
++    $(LOCAL_PATH)/rootdir/etc/init.xiaomi_sm8450.touch-fod.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.xiaomi_sm8450.touch-fod.rc
++endif
++
+ ifneq ($(TARGET_IS_TABLET),true)
+ PRODUCT_COPY_FILES += \
+     $(LOCAL_PATH)/rootdir/etc/init.xiaomi_sm8450.loc.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.xiaomi_sm8450.loc.rc
+diff --git a/properties/vendor.prop b/properties/vendor.prop
+index 63e4f119b43ecdde3b087492ffbedd9b6732214e..c8191611f2ae97c1367608a76be5064d772e5854 100644
+--- a/properties/vendor.prop
++++ b/properties/vendor.prop
+@@ -187,8 +187,8 @@ media.c2.hal.selection=aidl
+ ro.vendor.extension_library=libqti-perfd-client.so
+ 
+ # Sensors
+-ro.vendor.sensors.xiaomi.double_tap=true
+-ro.vendor.sensors.xiaomi.single_tap=true
++ro.vendor.sensors.xiaomi.double_tap?=true
++ro.vendor.sensors.xiaomi.single_tap?=true
+ 
+ # SSR
+ persist.vendor.ssr.restart_level=ALL_ENABLE
+diff --git a/rootdir/etc/init.xiaomi_sm8450.rc b/rootdir/etc/init.xiaomi_sm8450.rc
+index de046435c1c0b34be8c5a6dfcb2598fe8164248f..4d7b0dc5c2cbc69982eafbfbcd2a3db5d0899d15 100644
+--- a/rootdir/etc/init.xiaomi_sm8450.rc
++++ b/rootdir/etc/init.xiaomi_sm8450.rc
+@@ -49,13 +49,6 @@ on boot
+     chmod 0660 /dev/xiaomi-touch
+ 
+     # Touchscreen sensors
+-    chown system system /sys/class/touch/touch_dev/fod_finger_state
+-    chown system system /sys/class/touch/touch_dev/fod_longpress_gesture_enabled
+-    chown system system /sys/class/touch/touch_dev/fod_press_status
+-    chmod 0660 /sys/class/touch/touch_dev/fod_finger_state
+-    chmod 0660 /sys/class/touch/touch_dev/fod_longpress_gesture_enabled
+-    chmod 0660 /sys/class/touch/touch_dev/fod_press_status
+-
+     chown system system /sys/class/touch/touch_dev/gesture_single_tap_enabled
+     chown system system /sys/class/touch/touch_dev/gesture_single_tap_state
+     chmod 0660 /sys/class/touch/touch_dev/gesture_single_tap_enabled
+@@ -66,6 +59,12 @@ on boot
+     chmod 0660 /sys/class/touch/touch_dev/gesture_double_tap_enabled
+     chmod 0660 /sys/class/touch/touch_dev/gesture_double_tap_state
+ 
++    chown system system /sys/class/touch/touch_dev/gesture_pen_tap_enabled
++    chmod 0660 /sys/class/touch/touch_dev/gesture_pen_tap_enabled
++
++    chown system system /sys/class/touch/touch_dev/stylus_connection
++    chmod 0660 /sys/class/touch/touch_dev/stylus_connection
++
+     # High touch polling rate
+     chown system system /sys/devices/virtual/touch/touch_dev/bump_sample_rate
+     chmod 0660 /sys/devices/virtual/touch/touch_dev/bump_sample_rate
+diff --git a/rootdir/etc/init.xiaomi_sm8450.touch-fod.rc b/rootdir/etc/init.xiaomi_sm8450.touch-fod.rc
+new file mode 100644
+index 0000000000000000000000000000000000000000..624cdc2b6e8235dde26b97c55aa102d763d74537
+--- /dev/null
++++ b/rootdir/etc/init.xiaomi_sm8450.touch-fod.rc
+@@ -0,0 +1,13 @@
++#
++# Copyright (C) 2026 The LineageOS Project
++#
++# SPDX-License-Identifier: Apache-2.0
++#
++
++on boot
++    chown system system /sys/class/touch/touch_dev/fod_finger_state
++    chown system system /sys/class/touch/touch_dev/fod_longpress_gesture_enabled
++    chown system system /sys/class/touch/touch_dev/fod_press_status
++    chmod 0660 /sys/class/touch/touch_dev/fod_finger_state
++    chmod 0660 /sys/class/touch/touch_dev/fod_longpress_gesture_enabled
++    chmod 0660 /sys/class/touch/touch_dev/fod_press_status
+diff --git a/rootdir/etc/ueventd.qcom.rc b/rootdir/etc/ueventd.qcom.rc
+index 73ea23323efa9a67fcb5c452f6f82dc3c8f8c88d..464d7715b644ac2f0989005ab7a802b287671f85 100644
+--- a/rootdir/etc/ueventd.qcom.rc
++++ b/rootdir/etc/ueventd.qcom.rc
+@@ -199,6 +199,9 @@ subsystem mem_buf_vm
+ /dev/bus/usb/*                      0660  root    usb
+ /dev/hidraw*                        0660  system  system
+ 
++# Nanosic keyboard cover
++/dev/nanodev0                       0660  system  system
++
+ # wlan
+ /dev/wcnss_wlan           0660   system     system
+ /dev/wcnss_ctrl           0660   system     system
+-- 
+2.56.1
+

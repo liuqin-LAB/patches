@@ -1,0 +1,38 @@
+From 1c0c9effd1cb118e2ecaf4e122d55f28289c62ae Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 00:36:40 +0800
+Subject: [PATCH 1/4] sm8450-common: Declare the remote provisioning component
+
+Add the manifest entry once during extraction, preserving the existing KeyMint binary dependency fixups.
+
+Source-commit: ce20ee92c0edd82d822ce70afa7f6aa6979ae1c5
+---
+ extract-files.py | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/extract-files.py b/extract-files.py
+index e310dd0233f7aa0d4225bccc80cbdeaffdd7ec14..1452b32a6c2a6baffe0a3bb37ae5937044236b61 100755
+--- a/extract-files.py
++++ b/extract-files.py
+@@ -115,6 +115,16 @@ blob_fixups: blob_fixups_user_type = {
+         .add_line_if_missing('getppid: 1')
+         .add_line_if_missing('setsockopt: 1')
+         .add_line_if_missing('uname: 1'),
++    'vendor/etc/vintf/manifest/android.hardware.security.keymint-service-qti.xml': blob_fixup()
++        .regex_replace(
++            r'\A(?![\s\S]*IRemotelyProvisionedComponent/default)([\s\S]*)(</manifest>)',
++            r'\1'
++            '    <hal format="aidl">\n'
++            '        <name>android.hardware.security.keymint</name>\n'
++            '        <fqname>IRemotelyProvisionedComponent/default</fqname>\n'
++            '    </hal>\n'
++            r'\2',
++        ),
+     'vendor/etc/vintf/manifest/c2_manifest_vendor.xml': blob_fixup()
+         .regex_replace('.+dolby.+\n', '')
+         .regex_replace('format="hidl"', 'format="aidl"')
+
+base-commit: a04c4bfd962e80dd197ae81b1e2fcbbffa8587c5
+-- 
+2.56.1
+

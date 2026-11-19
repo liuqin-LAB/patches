@@ -1,0 +1,26 @@
+From 1ca691704110b35cc9582e501cfb62fa3044b303 Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 01:03:38 +0800
+Subject: [PATCH 4/8] liuqin: Enable the PAL Cirrus factory calibration path
+
+Select the 6.6 PAL implementation explicitly through Soong. Replace the legacy Make feature flag, which is not consumed by this PAL branch.
+---
+ device.mk | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/device.mk b/device.mk
+index e35fa4def83550540894ee7afc1f6a263ad8ae0d..14bc43314ab6b382ea14283d675fd9c7c1859f96 100644
+--- a/device.mk
++++ b/device.mk
+@@ -21,6 +21,8 @@ PRODUCT_AAPT_PREF_CONFIG := xxxhdpi
+ PRODUCT_SHIPPING_API_LEVEL := 33
+ 
+ # Audio
++$(call soong_config_set_bool,qtiaudio,pal_cirrus_calibration,true)
++
+ PRODUCT_COPY_FILES += \
+     $(LOCAL_PATH)/audio/mixer_paths_waipio_mtp.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio/sku_cape/mixer_paths_waipio_mtp.xml
+ 
+-- 
+2.56.1
+

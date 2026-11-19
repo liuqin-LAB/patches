@@ -1,0 +1,28 @@
+From 7f6a36aba928f5d3fc2009dd1c7b73ffa0b5aac7 Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 22:42:15 +0800
+Subject: [PATCH 5/8] liuqin: Keep stock display configuration paths
+
+Extract the Tianma and CSOT display configurations to product using their stock physical display IDs so Android can load the matching brightness and HBM data.
+---
+ proprietary-files.txt | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/proprietary-files.txt b/proprietary-files.txt
+index 258d3fa0cd9f07f229e779a7536dafbf439a884b..7b481ab9f4fd451470997507f5e5e651960c5388 100644
+--- a/proprietary-files.txt
++++ b/proprietary-files.txt
+@@ -649,8 +649,8 @@ vendor/firmware/evautil64.b07
+ vendor/firmware/evautil64.mdt
+ 
+ # Display calibration
+-product/etc/displayconfig/display_id_4630947141052476290.xml:vendor/etc/displayconfig/display_id_4630947141052476289.xml
+-product/etc/displayconfig/display_id_4630947200012256898.xml:vendor/etc/displayconfig/display_id_4630947200012256897.xml
++product/etc/displayconfig/display_id_4630947141052476290.xml
++product/etc/displayconfig/display_id_4630947200012256898.xml
+ vendor/etc/display/qdcm_calib_data_xiaomi_m81_36_02_0a_dualdsi_dsc_lcd_video_panel.json
+ vendor/etc/display/qdcm_calib_data_xiaomi_m81_42_02_0b_dualdsi_dsc_lcd_video_panel.json
+ 
+-- 
+2.56.1
+

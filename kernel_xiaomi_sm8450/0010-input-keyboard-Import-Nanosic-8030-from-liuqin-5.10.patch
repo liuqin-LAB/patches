@@ -1,0 +1,5405 @@
+From d88c3e8f17452333f2c03fa972d4e78026e931d2 Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 00:34:20 +0800
+Subject: [PATCH 10/13] input: keyboard: Import Nanosic 8030 from liuqin 5.10
+
+Add the Nanosic I2C driver for liuqin's magnetic keyboard, exposing HID
+reports and the /dev/nanodev0 command transport.
+
+Use panel notifications for screen-state changes. Wake blocked readers
+and drain pending work before releasing the hardware on removal.
+
+Change-Id: I8b77d29bc472332f4075b6bb870b55019dd10f36
+Signed-off-by: ltdq <cyzi7777@163.com>
+Assisted-by: LLM
+
+Source-commit: aa14a563b41d8ddc0abf535ed8ed3cbf96dedf7e
+---
+ drivers/input/keyboard/Makefile               |   2 +
+ drivers/input/keyboard/nanosic_driver/Kconfig |  11 +
+ .../input/keyboard/nanosic_driver/Makefile    |   9 +
+ .../keyboard/nanosic_driver/nano_cache.c      | 253 +++++
+ .../keyboard/nanosic_driver/nano_chardev.c    | 752 +++++++++++++++
+ .../keyboard/nanosic_driver/nano_driver.c     | 632 +++++++++++++
+ .../input/keyboard/nanosic_driver/nano_gpio.c | 889 ++++++++++++++++++
+ .../input/keyboard/nanosic_driver/nano_i2c.c  | 756 +++++++++++++++
+ .../keyboard/nanosic_driver/nano_input.c      | 432 +++++++++
+ .../keyboard/nanosic_driver/nano_input.h      | 302 ++++++
+ .../keyboard/nanosic_driver/nano_macro.h      | 314 +++++++
+ .../input/keyboard/nanosic_driver/nano_pm.c   | 185 ++++
+ .../keyboard/nanosic_driver/nano_sysfs.c      | 435 +++++++++
+ .../keyboard/nanosic_driver/nano_timer.c      |  83 ++
+ .../keyboard/nanosic_driver/nano_workqueue.c  | 207 ++++
+ 15 files changed, 5262 insertions(+)
+ create mode 100644 drivers/input/keyboard/nanosic_driver/Kconfig
+ create mode 100644 drivers/input/keyboard/nanosic_driver/Makefile
+ create mode 100644 drivers/input/keyboard/nanosic_driver/nano_cache.c
+ create mode 100644 drivers/input/keyboard/nanosic_driver/nano_chardev.c
+ create mode 100644 drivers/input/keyboard/nanosic_driver/nano_driver.c
+ create mode 100644 drivers/input/keyboard/nanosic_driver/nano_gpio.c
+ create mode 100644 drivers/input/keyboard/nanosic_driver/nano_i2c.c
+ create mode 100644 drivers/input/keyboard/nanosic_driver/nano_input.c
+ create mode 100644 drivers/input/keyboard/nanosic_driver/nano_input.h
+ create mode 100644 drivers/input/keyboard/nanosic_driver/nano_macro.h
+ create mode 100644 drivers/input/keyboard/nanosic_driver/nano_pm.c
+ create mode 100644 drivers/input/keyboard/nanosic_driver/nano_sysfs.c
+ create mode 100644 drivers/input/keyboard/nanosic_driver/nano_timer.c
+ create mode 100644 drivers/input/keyboard/nanosic_driver/nano_workqueue.c
+
+diff --git a/drivers/input/keyboard/Makefile b/drivers/input/keyboard/Makefile
+index aecef00c5d09d3406023277ffed3c9883fbe6897..873b3c54d4b8a8dbcceace41b61e4e163b294eec 100644
+--- a/drivers/input/keyboard/Makefile
++++ b/drivers/input/keyboard/Makefile
+@@ -71,3 +71,5 @@ obj-$(CONFIG_KEYBOARD_TEGRA)		+= tegra-kbc.o
+ obj-$(CONFIG_KEYBOARD_TM2_TOUCHKEY)	+= tm2-touchkey.o
+ obj-$(CONFIG_KEYBOARD_TWL4030)		+= twl4030_keypad.o
+ obj-$(CONFIG_KEYBOARD_XTKBD)		+= xtkbd.o
++
++obj-$(CONFIG_KEYBOARD_NANO_8030) += nanosic_driver/
+diff --git a/drivers/input/keyboard/nanosic_driver/Kconfig b/drivers/input/keyboard/nanosic_driver/Kconfig
+new file mode 100644
+index 0000000000000000000000000000000000000000..e4fc1aa686793c9fc4e90df3998defdcd4a03d0e
+--- /dev/null
++++ b/drivers/input/keyboard/nanosic_driver/Kconfig
+@@ -0,0 +1,11 @@
++# SPDX-License-Identifier: GPL-2.0
++config KEYBOARD_NANO_8030
++	tristate "Nanosic 8030 Keyboard"
++	depends on I2C
++	help
++	  Say Y here if you have Nanosic 8030 I2C Keyboard.
++
++	  If unsure, say N.
++
++	  To compile this driver as a module, choose M here: the
++	  module will be called nanosic_driver.
+diff --git a/drivers/input/keyboard/nanosic_driver/Makefile b/drivers/input/keyboard/nanosic_driver/Makefile
+new file mode 100644
+index 0000000000000000000000000000000000000000..a88a84690ac6cf6fa0de2ace1e7db2dabbb1276e
+--- /dev/null
++++ b/drivers/input/keyboard/nanosic_driver/Makefile
+@@ -0,0 +1,9 @@
++# SPDX-License-Identifier: GPL-2.0
++#
++# Makefile for the Nanosic 8030 keyboard driver.
++#
++
++obj-$(CONFIG_KEYBOARD_NANO_8030) += nanosic_driver.o
++nanosic_driver-y += nano_chardev.o nano_sysfs.o nano_workqueue.o nano_driver.o \
++			nano_i2c.o nano_input.o nano_timer.o nano_gpio.o nano_cache.o \
++			nano_pm.o
+diff --git a/drivers/input/keyboard/nanosic_driver/nano_cache.c b/drivers/input/keyboard/nanosic_driver/nano_cache.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..6486889cefa22ae29f803df47ef6ccd073623a89
+--- /dev/null
++++ b/drivers/input/keyboard/nanosic_driver/nano_cache.c
+@@ -0,0 +1,253 @@
++﻿/** ***************************************************************************
++ * @file nano_cache.c
++ *
++ * @brief implent nanosic cache input and delay to send input system
++ *
++ * <em>Copyright (C) 2010, Nanosic, Inc.  All rights reserved.</em>
++ * Author : Bin.yuan bin.yuan@nanosic.com
++ * */
++
++/*
++ * This software is licensed under the terms of the GNU General Public
++ * License version 2, as published by the Free Software Foundation, and
++ * may be copied, distributed, and modified under those terms.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ */
++
++#include <linux/module.h>
++#include <linux/input.h>
++#include <linux/hid.h>
++
++#include "nano_macro.h"
++
++#define MAX_CACHE_BLOCKS  (30)
++
++typedef struct{
++    EM_PacketType type;
++    int     datalen;
++    uint8_t data[10];
++}cahae_buffer_t;
++
++typedef struct cache_s {
++    cahae_buffer_t cache_buf[MAX_CACHE_BLOCKS];
++    uint8_t cache_read_pos;
++    uint8_t cache_write_pos;
++    spinlock_t cache_spinlock;
++    struct timer_list cache_timer;
++    uint8_t cache_cnt;
++}input_cache_t;
++
++static input_cache_t gInputCache;
++static bool cache_initialized;
++
++static void
++Nanosic_cache_reset(input_cache_t *input_cache)
++{
++    input_cache->cache_read_pos = 0;
++    input_cache->cache_write_pos = 0;
++    input_cache->cache_cnt = 0;
++}
++
++/** **************************************************************************
++ * @func  Nanosic_cache_expire
++ *
++ * @brief Handler for timer timeout process
++ *
++ ** */
++void Nanosic_cache_expire(struct timer_list *t)
++{
++    input_cache_t* input_cache = &gInputCache;
++    cahae_buffer_t* cache_node;
++    unsigned long flags;
++    __u8 read_pos;
++
++    dbgprint(INFO_LEVEL, "cache time expire\n");
++
++    if(IS_ERR_OR_NULL(input_cache)){
++        dbgprint(ERROR_LEVEL, "invalid cache struct\n");
++        return;
++    }
++
++    spin_lock_irqsave(&input_cache->cache_spinlock, flags);
++
++    while(input_cache->cache_cnt)
++    {
++        read_pos = input_cache->cache_read_pos % MAX_CACHE_BLOCKS;
++        cache_node = &input_cache->cache_buf[read_pos];
++        rawdata_show("cache put",cache_node->data,cache_node->datalen);
++        Nanosic_input_write(cache_node->type,cache_node->data,cache_node->datalen);
++        input_cache->cache_read_pos ++;
++        input_cache->cache_cnt--;
++    }
++
++    spin_unlock_irqrestore(&input_cache->cache_spinlock, flags);
++    return;
++}
++
++/** **************************************************************************
++ * @func  Nanosic_cache_put
++ *
++ * @brief Handler for put data from cache buffer
++ *
++ ** */
++int
++Nanosic_cache_put(void)
++{
++    input_cache_t* input_cache = &gInputCache;
++    cahae_buffer_t* cache_node;
++    unsigned long flags;
++    __u8 read_pos;
++
++    if(IS_ERR_OR_NULL(input_cache)){
++        dbgprint(ERROR_LEVEL, "invalid cache struct\n");
++        return 0;
++    }
++
++    if (!READ_ONCE(cache_initialized))
++        return 0;
++
++    del_timer_sync(&input_cache->cache_timer);
++
++    spin_lock_irqsave(&input_cache->cache_spinlock, flags);
++
++    while(input_cache->cache_cnt)
++    {
++        read_pos = input_cache->cache_read_pos % MAX_CACHE_BLOCKS;
++        cache_node = &input_cache->cache_buf[read_pos];
++        rawdata_show("cache put",cache_node->data,cache_node->datalen);
++        Nanosic_input_write(cache_node->type,cache_node->data,cache_node->datalen);
++        input_cache->cache_read_pos ++;
++        input_cache->cache_cnt--;
++    }
++
++    spin_unlock_irqrestore(&input_cache->cache_spinlock, flags);
++    return 0;
++}
++
++/** **************************************************************************
++ * @func  Nanosic_cache_insert
++ *
++ * @brief Handler for insert data to fifo buffer
++ *
++ ** */
++int
++Nanosic_cache_insert(EM_PacketType type ,void *data, size_t datalen)
++{
++    input_cache_t* input_cache = &gInputCache;
++    unsigned long flags;
++    __u8 write_pos;
++    //int length;
++    int ret = 0;
++
++    if(!data || datalen > sizeof(input_cache->cache_buf[0].data))
++        return -EINVAL;
++
++    if (!READ_ONCE(cache_initialized))
++        return 0;
++
++    rawdata_show("cache insert",data,datalen);
++
++    spin_lock_irqsave(&input_cache->cache_spinlock, flags);
++
++    /* Ignore reports before input registration and during teardown. */
++    if (!READ_ONCE(cache_initialized) || !Nanosic_input_enabled())
++        goto out;
++
++    if (input_cache->cache_cnt < MAX_CACHE_BLOCKS)
++    {
++        write_pos = input_cache->cache_write_pos % MAX_CACHE_BLOCKS;
++        dbgprint(INFO_LEVEL, "cache write_pos %d\n",write_pos);
++        memcpy(input_cache->cache_buf[write_pos].data , data , datalen);
++        input_cache->cache_buf[write_pos].datalen = datalen;
++        input_cache->cache_buf[write_pos].type = type;
++        input_cache->cache_write_pos ++;
++        input_cache->cache_cnt ++;
++        mod_timer(&input_cache->cache_timer,jiffies + 2*HZ);
++        dbgprint(INFO_LEVEL, "cache time update\n");
++    } else {
++        ret = -1;
++        dbgprint(INFO_LEVEL, "cache is full\n");
++    }
++out:
++    spin_unlock_irqrestore(&input_cache->cache_spinlock, flags);
++
++    return ret;
++}
++
++/** **************************************************************************
++ * @func  Nanosic_cache_init
++ *
++ * @brief Handler for init cache
++ *
++ ** */
++int
++Nanosic_cache_init(void)
++{
++    input_cache_t* input_cache = &gInputCache;
++
++    Nanosic_cache_reset(input_cache);
++    spin_lock_init(&input_cache->cache_spinlock);
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4,14,0)
++    timer_setup(&input_cache->cache_timer, Nanosic_cache_expire, 0);
++#else
++    timer_setup(&input_cache->cache_timer, Nanosic_cache_expire, 0);
++#endif
++	WRITE_ONCE(cache_initialized, true);
++	dbgprint(INFO_LEVEL,"cache init ok\n");
++
++    return 0;
++}
++
++/** ************************************************************************//**
++ *  @func Nanosic_cache_clear
++ *
++ *  @brief
++ *
++ ** */
++int
++Nanosic_cache_clear(void)
++{
++    input_cache_t* input_cache = &gInputCache;
++    unsigned long flags;
++
++    if (!READ_ONCE(cache_initialized))
++        return 0;
++
++    del_timer_sync(&input_cache->cache_timer);
++
++    spin_lock_irqsave(&input_cache->cache_spinlock, flags);
++    Nanosic_cache_reset(input_cache);
++    spin_unlock_irqrestore(&input_cache->cache_spinlock, flags);
++
++    return 0;
++}
++
++/** ************************************************************************//**
++ *  @func Nanosic_cache_release
++ *
++ *  @brief
++ *
++ ** */
++int
++Nanosic_cache_release(void)
++{
++    input_cache_t* input_cache = &gInputCache;
++    unsigned long flags;
++
++	if (!READ_ONCE(cache_initialized))
++		return 0;
++
++	spin_lock_irqsave(&input_cache->cache_spinlock, flags);
++	WRITE_ONCE(cache_initialized, false);
++	Nanosic_cache_reset(input_cache);
++	spin_unlock_irqrestore(&input_cache->cache_spinlock, flags);
++
++	del_timer_sync(&input_cache->cache_timer);
++	dbgprint(INFO_LEVEL,"cache release ok\n");
++	return 0;
++}
+diff --git a/drivers/input/keyboard/nanosic_driver/nano_chardev.c b/drivers/input/keyboard/nanosic_driver/nano_chardev.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..21394fe88ebd761a9d7cd7c19a7a253c3478ca5b
+--- /dev/null
++++ b/drivers/input/keyboard/nanosic_driver/nano_chardev.c
+@@ -0,0 +1,752 @@
++﻿/** ***************************************************************************
++ * @file nano_cdev.c
++ *
++ * @brief Communicate with user space through character device driver
++ *        Create /dev/nanodev
++ *
++ * <em>Copyright (C) 2010, Nanosic, Inc.  All rights reserved.</em>
++ * Author : Bin.yuan bin.yuan@nanosic.com
++ * */
++
++/*
++ * This software is licensed under the terms of the GNU General Public
++ * License version 2, as published by the Free Software Foundation, and
++ * may be copied, distributed, and modified under those terms.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ */
++
++#include <linux/init.h>
++#include <linux/module.h>
++#include <linux/kernel.h>
++#include <linux/device.h>
++#include <linux/cdev.h>
++#include <asm/uaccess.h>
++#include <linux/kthread.h>
++#include <linux/fs.h>
++#include <linux/poll.h>
++#include <linux/slab.h>
++#include <linux/delay.h>
++#include "nano_macro.h"
++#include <linux/uaccess.h>
++
++/*buffer节点默认缓冲个数*/
++#define NANODEV_BUFSIZE   (10)
++
++/*buffer节点*/
++typedef struct{
++    int     datalen;
++    uint8_t data[I2C_DATA_LENGTH_READ];
++}Q_buffer_t;
++
++/*client结构体*/
++typedef struct nano_client_s {
++	Q_buffer_t buffer[NANODEV_BUFSIZE];
++    uint8_t read_pos;
++    uint8_t write_pos;
++    bool    exit;
++    spinlock_t spinlock;
++    struct mutex read_mutex;
++    struct list_head registry_node;
++    wait_queue_head_t waitq;
++}nanosic_client_t;
++
++//static struct task_struct *task;
++static bool initial = false;
++static struct cdev chrdev;
++static struct device *d;
++
++static struct   class *nanosic_cdev_class;
++static dev_t    nanosic_cdev_basedev;
++#define   CHARDEV_MAX_DEVICES       1
++
++/*已open()的客户端列表,支持多应用open()*/
++static LIST_HEAD(client_registry);
++static DEFINE_SPINLOCK(client_registry_lock);
++static DEFINE_MUTEX(chardev_write_lock);
++
++#define client_of(__n) container_of(__n, nanosic_client_t,registry_node)
++
++static bool
++Nanosic_chardev_client_ready(nanosic_client_t *client)
++{
++	return READ_ONCE(client->exit) ||
++	       READ_ONCE(client->read_pos) != READ_ONCE(client->write_pos);
++}
++
++static void
++Nanosic_chardev_client_stop(nanosic_client_t *client)
++{
++	if (IS_ERR_OR_NULL(client))
++		return;
++
++	WRITE_ONCE(client->exit, true);
++	wake_up_interruptible_poll(&client->waitq, EPOLLHUP | EPOLLERR);
++}
++
++static void
++Nanosic_chardev_clients_stop(bool shutdown)
++{
++	struct list_head *node;
++	nanosic_client_t *client;
++	unsigned long flags;
++	int index = 0;
++
++	spin_lock_irqsave(&client_registry_lock, flags);
++	if (shutdown)
++		WRITE_ONCE(initial, false);
++
++	list_for_each(node, &client_registry) {
++		client = client_of(node);
++		if (IS_ERR_OR_NULL(client))
++			continue;
++		dbgprint(ALERT_LEVEL, "[%d]notify client %p close handle\n",
++			 index++, client);
++		Nanosic_chardev_client_stop(client);
++	}
++	spin_unlock_irqrestore(&client_registry_lock, flags);
++
++	/* Drain a write that passed the shutdown check before teardown started. */
++	if (shutdown) {
++		mutex_lock(&chardev_write_lock);
++		mutex_unlock(&chardev_write_lock);
++	}
++}
++
++/** **************************************************************************
++ * @brief Handler for register new client struct
++ *
++ ** */
++static int
++Nanosic_chardev_client_register(nanosic_client_t* client)
++{
++    struct list_head *node;
++	unsigned long flags;
++    int found = 0;
++    int ret=0;
++
++	if (IS_ERR_OR_NULL(client))
++		return -EINVAL;
++
++	spin_lock_irqsave(&client_registry_lock, flags);
++	if (!READ_ONCE(initial)) {
++		ret = -ENODEV;
++		goto _exit;
++	}
++
++    list_for_each(node,&client_registry)
++    {
++        if (client_of(node) == client)
++        {
++            found = 1;
++            break;
++        }
++    }
++    /* Step 2: Link in if not there yet */
++    if (found) {
++        dbgprint(ERROR_LEVEL,"already registered %p\n",client);
++        ret = -EEXIST;
++        goto _exit;
++    }
++
++    dbgprint(DEBUG_LEVEL,"Registering new client %p\n",client);
++    list_add_tail(&client->registry_node,&client_registry);
++
++_exit:
++	spin_unlock_irqrestore(&client_registry_lock, flags);
++
++    return ret;
++}
++
++/** **************************************************************************
++ * @brief Handler for deregister client struct
++ *
++ ** */
++static int
++Nanosic_chardev_client_deregister(nanosic_client_t* client)
++{
++    struct list_head *node;
++	unsigned long flags;
++    int found = 0;
++    int ret = 0;
++
++	if (IS_ERR_OR_NULL(client))
++		return -EINVAL;
++
++	spin_lock_irqsave(&client_registry_lock, flags);
++
++    list_for_each(node,&client_registry)
++    {
++        if (client_of(node) == client)
++        {
++            found = 1;
++            break;
++        }
++    }
++
++    /* Step 2: Unlink if found */
++    if (!found){
++        dbgprint(DEBUG_LEVEL,"Can't find registered client %p\n",client);
++        ret = -ENODEV;
++        goto _exit;
++    }
++
++    dbgprint(DEBUG_LEVEL,"Deregistering client %p\n",client);
++	list_del_init(&client->registry_node);
++
++_exit:
++	spin_unlock_irqrestore(&client_registry_lock, flags);
++
++	if (found)
++		kfree(client);
++
++    return ret;
++}
++
++/** **************************************************************************
++ * @brief Handler for notify to nanoapp application
++ * write data to framework
++ ** */
++int
++Nanosic_chardev_client_write(char* data, size_t datalen)
++{
++
++    struct list_head *node;
++    nanosic_client_t* client = NULL;
++    int ret = 0;
++    unsigned long flags;
++    __u8 pos;
++    int length;
++
++	if (!data || datalen <= 0)
++		return -EINVAL;
++
++	if (!READ_ONCE(initial))
++		return -ENODEV;
++
++    spin_lock_irqsave(&client_registry_lock,flags);
++
++    list_for_each(node,&client_registry)
++    {
++        client = client_of(node);
++        if(IS_ERR(client))
++            continue;
++		if (READ_ONCE(client->exit))
++			continue;
++        pos = (client->write_pos + 1) % NANODEV_BUFSIZE;
++        dbgprint(DEBUG_LEVEL, "current write_pos %d\n",pos);
++        if (pos != client->read_pos) {
++            length = datalen > I2C_DATA_LENGTH_READ ? I2C_DATA_LENGTH_READ : datalen;
++            memcpy(client->buffer[pos].data , data , length);
++            client->buffer[pos].datalen = length;
++            dbgprint(INFO_LEVEL, "current length %d\n",length);
++			WRITE_ONCE(client->write_pos, pos);
++            wake_up_interruptible(&client->waitq);
++            //dbgprint(DEBUG_LEVEL,"update write_pos %d\n",client->write_pos);
++        } else {
++            dbgprint(DEBUG_LEVEL, "Output queue is full\n");
++        }
++    }
++
++    spin_unlock_irqrestore(&client_registry_lock,flags);
++
++    return ret;
++}
++
++/** **************************************************************************
++ * @brief Handler for try to notify nanoapp close handle
++ *
++ ** */
++int
++Nanosic_chardev_client_notify_close(void)
++{
++    dbgprint(ALERT_LEVEL, "notify client begin...\n");
++	Nanosic_chardev_clients_stop(false);
++    return 0;
++}
++
++/** **************************************************************************
++ * @brief Handler for userspace file open() request
++ *
++ * @details This function is called when a userspace process opens our device
++ * file for access.
++ *
++ * @param inode The inode of the file that was opened
++ * @param file The file struct that describes the opened file
++ *
++ * @remarks We take an extra kref to our module to prevent unload while a
++ * process has a file open.
++ ** */
++static int
++Nanosic_chardev_fops_open(
++    struct inode *inode,
++    struct file  *file
++)
++{
++    nanosic_client_t *client = NULL;
++	int ret;
++
++	if (!READ_ONCE(initial))
++		return -ENODEV;
++
++    client = kzalloc(sizeof(nanosic_client_t),GFP_KERNEL);
++	if (!client)
++		return -ENOMEM;
++
++    client->read_pos = 0;
++    client->write_pos = 0;
++    client->exit = false;
++    spin_lock_init(&client->spinlock);
++    init_waitqueue_head(&client->waitq);
++    mutex_init(&client->read_mutex);
++	INIT_LIST_HEAD(&client->registry_node);
++
++	ret = Nanosic_chardev_client_register(client);
++	if (ret) {
++		kfree(client);
++		return ret;
++	}
++
++    file->private_data = (void *)client;
++
++    try_module_get(THIS_MODULE);
++    dbgprint(ALERT_LEVEL,"Nanosic_chardev_fops_open\n");
++
++    return 0;
++}
++
++/** ***************************************************************************
++ * @brief Handler for userspace file poll() request
++ *
++ * @details This function is called when a userspace process poll our device
++ * file for access.
++ *
++ * @param inode The inode of the file that was opened
++ * @param file The file struct that describes the opened file
++ *
++ * @remarks We take an extra kref to our module to prevent unload while a
++ * process has a file open.
++ ** */
++
++static __poll_t
++Nanosic_chardev_fops_poll(struct file *file, struct poll_table_struct *wait)
++{
++	nanosic_client_t *client = file->private_data;
++	unsigned long flags;
++	__poll_t mask = 0;
++
++	if (IS_ERR_OR_NULL(client))
++		return EPOLLERR | EPOLLHUP;
++
++	poll_wait(file, &client->waitq, wait);
++
++	spin_lock_irqsave(&client_registry_lock, flags);
++	if (client->read_pos != client->write_pos)
++		mask |= EPOLLIN | EPOLLRDNORM;
++	if (client->exit)
++		mask |= EPOLLERR | EPOLLHUP;
++	spin_unlock_irqrestore(&client_registry_lock, flags);
++
++	return mask;
++}
++
++/** ***************************************************************************
++ * @brief Handle userspace read() requests
++ *
++ * @details This function is called when a userspace process calls read()
++ * on one of our device files.  We attempt to satisfy the read from the
++ * buffers that are currently queued.
++ *
++ * @param file Structure describing file to use
++ * @param user User data buffer
++ * @param size Number of octets to copy to <user>
++ * @param loff (OUT) Offset marker, updated to new offset after read
++ *
++ * @returns Result code indicating success or failure mode
++ *
++ * @remarks We never advance the file offset, since we're a pipe-style device
++ * @remarks In general, we'll block until we can satisfy the request.  The only
++ * exceptions are if the non-blocking flag is set, if we get interrupted, if
++ * we hit a copy error, or we encounter a partially-full buffer (i.e. offset +
++ * datalen < bufsz).  In those cases, we'll either return the amount of data
++ * already read, or an error value.
++ ** */
++static ssize_t
++Nanosic_chardev_fops_read(
++    struct file *file,
++    char __user *user,
++    size_t size,
++    loff_t *loff
++)
++{
++	nanosic_client_t *client = file->private_data;
++	unsigned char data[I2C_DATA_LENGTH_READ];
++	unsigned long flags;
++	uint8_t read_pos;
++	int retval;
++	int length;
++
++	if (IS_ERR_OR_NULL(client))
++		return -EFAULT;
++	if (!size)
++		return 0;
++
++	/* One client supports one reader at a time. */
++	if (file->f_flags & O_NONBLOCK) {
++		if (!mutex_trylock(&client->read_mutex))
++			return -EAGAIN;
++	} else {
++		retval = mutex_lock_interruptible(&client->read_mutex);
++		if (retval)
++			return retval;
++	}
++
++	if (!(file->f_flags & O_NONBLOCK)) {
++		retval = wait_event_interruptible(client->waitq,
++						  Nanosic_chardev_client_ready(client));
++		if (retval)
++			goto out_unlock_mutex;
++	}
++
++	spin_lock_irqsave(&client_registry_lock, flags);
++	if (client->exit) {
++		dbgprint(ALERT_LEVEL, "wake up by exit signal\n");
++		retval = -ENODATA;
++		goto out_unlock_spin;
++	}
++
++	if (client->read_pos == client->write_pos) {
++		retval = -EAGAIN;
++		goto out_unlock_spin;
++	}
++
++	read_pos = (client->read_pos + 1) % NANODEV_BUFSIZE;
++	if (client->buffer[read_pos].datalen <= 0) {
++		retval = -EIO;
++		goto out_unlock_spin;
++	}
++	length = min_t(size_t, client->buffer[read_pos].datalen, size);
++
++	memcpy(data, client->buffer[read_pos].data, length);
++	spin_unlock_irqrestore(&client_registry_lock, flags);
++
++	if (copy_to_user(user, data, length)) {
++		retval = -EFAULT;
++		goto out_unlock_mutex;
++	}
++
++	spin_lock_irqsave(&client_registry_lock, flags);
++	WRITE_ONCE(client->read_pos, read_pos);
++	spin_unlock_irqrestore(&client_registry_lock, flags);
++	retval = length;
++	goto out_unlock_mutex;
++
++out_unlock_spin:
++	spin_unlock_irqrestore(&client_registry_lock, flags);
++out_unlock_mutex:
++	dbgprint(INFO_LEVEL, "retval %d\n", retval);
++	mutex_unlock(&client->read_mutex);
++	return retval;
++}
++
++/** ***************************************************************************
++ * @brief Handle userspace write() requests
++ *
++ * @details This function is called when a userspace process calls write()
++ * on one of our device files.  We convert this to an albrx_device_send() and
++ * pass it down.
++ *
++ * @param file Structure describing file to use
++ * @param user User data buffer
++ * @param size Number of octets in <user> to write
++ * @param loff (OUT) Offset marker, updated to new offset after write
++ *
++ * @returns Result code indicating success or failure mode
++ *
++ * @remarks We never advance the file offset, since we are all pipe-style.
++ ** */
++static ssize_t
++Nanosic_chardev_fops_write(
++    struct file *file,
++    const char __user *user,
++    size_t size,
++    loff_t *loff
++)
++{
++    char data[I2C_DATA_LENGTH_WRITE]={0};
++    size_t copy_size;
++    int  ret = 0;
++    nanosic_client_t* client = (nanosic_client_t*)file->private_data;
++	if (IS_ERR_OR_NULL(client))
++		return -EINVAL;
++	if (READ_ONCE(client->exit))
++		return -ESHUTDOWN;
++
++	/* The MCU transport copies at most one fixed-size protocol frame. */
++	copy_size = size < sizeof(data) ? size : sizeof(data);
++	if (copy_from_user(data, user, copy_size))
++		return -EFAULT;
++
++	/* Short writes are acknowledged without touching the transport. */
++	if (size < sizeof(data))
++		return size;
++
++	ret = mutex_lock_interruptible(&chardev_write_lock);
++	if (ret)
++		return ret;
++	if (!READ_ONCE(initial) || READ_ONCE(client->exit)) {
++		ret = -ESHUTDOWN;
++		goto out_unlock;
++	}
++
++	rawdata_show("write cmd", data, sizeof(data));
++
++    if ((data[0]==0x32) && (data[1]==0x00) && (data[2]==0x4F) && (data[3]==0x20) &&
++        (data[4]==0x80) && (data[5]==0x80) && (data[6]==0xE1) && (data[7]==0x01) &&
++        (data[8]==0x00)) {
++		dbgprint(ERROR_LEVEL,"receive I2C hall read message !\n");
++		ret = Nanosic_Hall_notify(gpio_hall_n_pin, gpio_hall_s_pin);
++    } else if ((data[0]==0x32) && (data[2]==0x4F) && (data[3]==0x30) && (data[4]==0x80) && (data[5]==0x18) && (data[6]==0x1D)) {
++		ret = Nanosic_GPIO_recovery(gI2c_client, data, sizeof(data));
++    } else {
++		ret = Nanosic_i2c_write(gI2c_client, data, sizeof(data));
++    }
++
++out_unlock:
++	mutex_unlock(&chardev_write_lock);
++	return ret;
++}
++
++/** ***************************************************************************
++ * @brief Handler for userspace file close
++ *
++ * @details This function is called when a userspace process has finished
++ * reading from or writing do our device file, and closes the descriptor.
++ *
++ * @param inode The inode of the opened device file
++ * @param file  The file structure containing context for the open file
++ *
++ * @returns Result code indicating success or failure mode
++ *
++ * @remarks
++ ** */
++static int
++Nanosic_chardev_fops_release(
++    struct inode *inode,
++    struct file  *file
++)
++{
++    nanosic_client_t* client = (nanosic_client_t*)file->private_data;
++	if (IS_ERR_OR_NULL(client))
++		return -EINVAL;
++
++	Nanosic_chardev_client_stop(client);
++    Nanosic_chardev_client_deregister(client);
++
++    module_put(THIS_MODULE);
++
++    file->private_data = NULL;
++
++    dbgprint(ALERT_LEVEL,"Nanosic_chardev_fops_release\n");
++
++    return 0;
++}
++
++/** ***************************************************************************
++ * @brief Handler for ioctl call
++ *
++ ** */
++static long
++Nanosic_chardev_fops_ioctl(struct file *file, unsigned int cmd, unsigned long args)
++{
++	return -ENOSYS;
++}
++
++/** ************************************************************************//**
++ * @brief Handle device node mods during /dev/nanodev file create
++ *
++ * @details This function is called by the Linux driver core during class device
++ * creation, and can be used to dynamically rename or change permissions of a
++ * file in /dev.
++ *
++ * @param dev Pointer to the device to be named
++ * @param modep Pointer to a mode object that can be modified
++ *
++ * @returns NULL; Usually we'd return a modified name, but we like the name
++ * that we gave it during class creation.
++ ** */
++static char *
++Nanosic_chardev_devnode(
++    struct device *dev,
++    umode_t *mode
++)
++{
++    dbgprint(ALERT_LEVEL,"change devnode\n");
++
++    /* Step 1: Make our node globally writable for testing */
++    if (mode)
++    {
++        dbgprint(ALERT_LEVEL,"change devnode to 666\n");
++        *mode = 0666;
++    }
++
++    return NULL;
++}
++
++/** ************************************************************************//**
++ *  @brief a sets of file operations method
++ *
++ ** */
++static const struct file_operations nanosic_cdev_fops = {
++    .owner = THIS_MODULE,
++    .llseek  = no_llseek, /* We're a pipe, dude. */
++    .open    = Nanosic_chardev_fops_open,
++    .release = Nanosic_chardev_fops_release,
++    .write   = Nanosic_chardev_fops_write,
++    .read    = Nanosic_chardev_fops_read,
++    .compat_ioctl   = Nanosic_chardev_fops_ioctl,
++    .poll    = Nanosic_chardev_fops_poll,
++};
++
++/** ************************************************************************//**
++ *  @brief Invoke device_create interface to generate device node in system
++ *
++ ** */
++static int
++Nanosic_chardev_claim(void)
++{
++    int ret;
++    //struct file* filp;
++    //struct inode* inode;
++
++    cdev_init(&chrdev,&nanosic_cdev_fops);
++
++    ret = cdev_add(&chrdev, nanosic_cdev_basedev, 1);
++    if (ret) {
++        dbgprint(ERROR_LEVEL,"Cannot add character device.\n");
++        return ret;
++    }
++
++    d = device_create(nanosic_cdev_class, /* Owning class */
++                      NULL,
++                      nanosic_cdev_basedev + 0,  /* dev_t */
++                      (void *)NULL,              /* drvdata for callbacks */
++                      "%s%d", DRV_TOKEN, 0);     /* devname */
++    if (IS_ERR(d)) {
++        ret = PTR_ERR(d);
++        d = NULL;
++        dbgprint(ERROR_LEVEL,"Cannot create nanosic device.\n");
++        goto err_cdev;
++    }
++
++#if 0 /*修改默认的权限*/
++    filp=filp_open("/dev/nanodev0", O_RDONLY|O_CREAT, 0);
++    if(!IS_ERR(filp)){
++        inode = filp->f_dentry->d_inode;
++        inode->i_mode |= 0660;
++        filp_close(filp, NULL);
++    }
++#endif
++
++    /* Publish the device only when the complete control ABI is available. */
++    ret = Nanosic_sysfs_create(d);
++    if (ret) {
++        dbgprint(ERROR_LEVEL,"Cannot create nanosic sysfs ABI: %d\n",ret);
++        device_destroy(nanosic_cdev_class, nanosic_cdev_basedev);
++        d = NULL;
++        goto err_cdev;
++    }
++
++    return 0;
++
++err_cdev:
++    cdev_del(&chrdev);
++    return ret;
++}
++
++/** ************************************************************************//**
++ *  @brief
++ *  Create the /dev/nanodev char device node.
++ *  Create the /sys/class/nanodev/nanodev0/debuglevel sysfs node.
++ ** */
++int
++Nanosic_chardev_register(void)
++{
++    int ret;
++
++    /* Step 1: Setup character device class */
++    /* Step 1.1: Try to get a char device region */
++    ret = alloc_chrdev_region(&nanosic_cdev_basedev,
++                              0, CHARDEV_MAX_DEVICES, DRV_TOKEN);
++    if (ret) {
++        dbgprint(ERROR_LEVEL,"Failed to setup device number range for chardev registration\n");
++        return ret;
++    }
++
++    /* Step 1.2: Create the class */
++    nanosic_cdev_class = class_create(THIS_MODULE, DRV_TOKEN);
++    if (IS_ERR(nanosic_cdev_class)) {
++        ret = PTR_ERR(nanosic_cdev_class);
++        nanosic_cdev_class = NULL;
++        unregister_chrdev_region(nanosic_cdev_basedev,
++                                 CHARDEV_MAX_DEVICES);
++        return ret;
++    }
++    nanosic_cdev_class->devnode = Nanosic_chardev_devnode;
++
++    ret = Nanosic_chardev_claim();
++    if(ret < 0) {
++        class_destroy(nanosic_cdev_class);
++        nanosic_cdev_class = NULL;
++        unregister_chrdev_region(nanosic_cdev_basedev,
++                                 CHARDEV_MAX_DEVICES);
++        return ret;
++    }
++
++	WRITE_ONCE(initial, true);
++
++    dbgprint(ALERT_LEVEL,"chardev create ok!\n");
++
++    return 0;
++}
++//EXPORT_SYMBOL_GPL(Nanosic_chardev_init);
++
++/** ************************************************************************//**
++ *  @brief
++ *  Release the char device node
++ *  Release the sysfd node
++ */
++void
++Nanosic_chardev_release(void)
++{
++    dbgprint(ALERT_LEVEL,"chardev release begin!\n");
++
++	if (!READ_ONCE(initial))
++		return;
++
++	/* Wake blocking poll/read calls before removing the character device. */
++	Nanosic_chardev_clients_stop(true);
++
++    if (!IS_ERR_OR_NULL(d))
++    {
++        /*release sysfs node */
++        Nanosic_sysfs_release(d);
++    }
++
++    /* Step 1: Tear down our char device */
++    device_destroy(nanosic_cdev_class, nanosic_cdev_basedev + 0);
++    d = NULL;
++    cdev_del(&chrdev);
++
++    /* Step 2: Class/device cleanup */
++    class_destroy(nanosic_cdev_class);
++    nanosic_cdev_class = NULL;
++    unregister_chrdev_region(nanosic_cdev_basedev,CHARDEV_MAX_DEVICES);
++
++    dbgprint(ALERT_LEVEL,"chardev release ok!\n");
++}
++//EXPORT_SYMBOL_GPL(Nanosic_chardev_exit);
+diff --git a/drivers/input/keyboard/nanosic_driver/nano_driver.c b/drivers/input/keyboard/nanosic_driver/nano_driver.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..5795afe43d8ab95e7dcaf01089cf933a23d35448
+--- /dev/null
++++ b/drivers/input/keyboard/nanosic_driver/nano_driver.c
+@@ -0,0 +1,632 @@
++/** ***************************************************************************
++ * @file nano_driver.c
++ *
++ * @brief provided interface of initialza and release nanosic driver .
++ *
++ * <em>Copyright (C) 2010, Nanosic, Inc.  All rights reserved.</em>
++ * Author : Bin.yuan bin.yuan@nanosic.com
++ * */
++
++/*
++ * This software is licensed under the terms of the GNU General Public
++ * License version 2, as published by the Free Software Foundation, and
++ * may be copied, distributed, and modified under those terms.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ */
++
++#include <linux/init.h>
++#include <linux/interrupt.h>
++#include <linux/module.h>
++#include <linux/pm.h>
++#include <linux/pm_runtime.h>
++#include <linux/of.h>
++#include <linux/of_gpio.h>
++#include <linux/workqueue.h>
++#include <drm/drm_panel.h>
++#include <linux/soc/qcom/panel_event_notifier.h>
++#include "nano_macro.h"
++
++static bool initial = false;
++static struct xiaomi_keyboard_data *mdata;
++struct nano_i2c_client* gI2c_client=NULL;
++static struct drm_panel *active_panel = NULL;
++
++static void keyboard_drm_notifier_callback(enum panel_event_notifier_tag notifier_tag,
++                                           struct panel_event_notification *notification,
++                                           void *client_data);
++static void xiaomi_keyboard_deinit(void);
++
++static int send_screen_state(Screen_StatusType state)
++{
++    int i = 0, ret = 0;
++    struct nano_i2c_client* I2c_client = gI2c_client;
++    char cmd[I2C_DATA_LENGTH_WRITE] = {0x32, 0x00, 0x4E, 0x31, 0x80, FIELD_176X, 0x25, 0x01};
++
++    if(IS_ERR_OR_NULL(I2c_client))
++        return -ENODEV;
++
++    cmd[SCREEN_STATUS_OFFSET] = (char)state;
++    for(i = 2; i < SCREEN_DATA_LENGTH; i++)
++        cmd[SCREEN_DATA_LENGTH] += cmd[i]; /*cal sum*/
++    rawdata_show("write screen state cmd", cmd, sizeof(cmd));
++    ret = Nanosic_i2c_write(I2c_client, cmd, sizeof(cmd));
++
++    return ret;
++}
++
++static int nanosic_set_panel_power(bool panel_on, bool awake)
++{
++    int ret;
++
++    mutex_lock(&g_nanosic_hw_lock);
++    WRITE_ONCE(g_panel_status, panel_on);
++    ret = Nanosic_GPIO_sleep_locked(awake);
++    mutex_unlock(&g_nanosic_hw_lock);
++
++    return ret;
++}
++
++static int keyboard_check_panel(struct device_node *np)
++{
++    int i;
++    int count;
++    struct device_node *node;
++    struct drm_panel *panel;
++    int err = -ENODEV;
++
++    count = of_count_phandle_with_args(np, "panel", NULL);
++    dbgprint(ALERT_LEVEL, "keyboard_check_panel panel count=%d\n", count);
++    if (count <= 0)
++        return -ENODEV;
++
++    for (i = 0; i < count; i++)
++    {
++        node = of_parse_phandle(np, "panel", i);
++        panel = of_drm_find_panel(node);
++        if (!IS_ERR(panel))
++        {
++            active_panel = panel;
++            if (active_panel)
++                dbgprint(ALERT_LEVEL, "keyboard_check_panel check panel ok\n");
++            of_node_put(node);
++            return 0;
++        }
++        err = PTR_ERR(panel);
++        of_node_put(node);
++        active_panel = NULL;
++    }
++
++    if (err == -EPROBE_DEFER)
++        return err;
++
++    return -ENODEV;
++}
++
++static int nanosic_803_probe(struct i2c_client *client, const struct i2c_device_id *id)
++{
++    int ret=0;
++    struct device_node* of_node;
++    int irq_pin=-1;
++    u32 irq_flags = IRQF_TRIGGER_FALLING | IRQF_ONESHOT;
++    int reset_pin=-1;
++    int status_pin=-1;
++    int vdd_pin=-1;
++    int sleep_pin=-1;
++    struct nano_i2c_client* I2client=NULL;
++
++    if (IS_ERR_OR_NULL(client) || !client->adapter) {
++        dbgprint(ERROR_LEVEL,"nanosic_803_probe client IS_ERR_OR_NULL\n");
++        return -EINVAL;
++    }
++
++    dbgprint(ALERT_LEVEL,"probe adapter nr %d, addr 0x%x\n",client->adapter->nr,client->addr);
++
++    of_node = client->dev.of_node;
++    if(!of_node) {
++        dbgprint(ERROR_LEVEL,"nanosic_803_probe of_node == 0\n");
++        return -EINVAL;
++    }
++
++    ret = keyboard_check_panel(of_node);
++    if(ret < 0) {
++        if(ret == -EPROBE_DEFER) {
++            dbgprint(ERROR_LEVEL,"nanosic_803_probe, panel not ready, wait retry!!!\n");
++            return -EPROBE_DEFER;
++        }
++        dbgprint(ERROR_LEVEL,"nanosic_803_probe ret=%d\n", ret);
++        return -ENODEV;
++    }
++
++    irq_pin = of_get_named_gpio_flags(of_node, "irq_pin", 0,
++                                      (enum of_gpio_flags *)&irq_flags);
++    dbgprint(ALERT_LEVEL,"irq_pin=%d,irq_flags=%d\n", irq_pin,irq_flags);
++    reset_pin = of_get_named_gpio_flags(of_node, "reset_pin", 0, NULL);
++    dbgprint(ALERT_LEVEL,"reset_pin=%d\n", reset_pin);
++    status_pin = of_get_named_gpio_flags(of_node, "status_pin", 0, NULL);
++    dbgprint(ALERT_LEVEL,"status_pin=%d\n", status_pin);
++    vdd_pin = of_get_named_gpio_flags(of_node, "vdd_pin", 0, NULL);
++    dbgprint(ALERT_LEVEL,"vdd_pin=%d\n", vdd_pin);
++    sleep_pin = of_get_named_gpio_flags(of_node, "sleep_pin", 0, NULL);
++    dbgprint(ALERT_LEVEL,"sleep_pin=%d\n", sleep_pin);
++    gpio_hall_n_pin = of_get_named_gpio_flags(of_node, "hall_n_pin", 0, NULL);
++    gpio_hall_s_pin = of_get_named_gpio_flags(of_node, "hall_s_pin", 0, NULL);
++    dbgprint(ALERT_LEVEL,"hall_n_pin=%d,hall_s_pin=%d\n",
++             gpio_hall_n_pin, gpio_hall_s_pin);
++
++    if (irq_pin == -EPROBE_DEFER || reset_pin == -EPROBE_DEFER ||
++        status_pin == -EPROBE_DEFER || vdd_pin == -EPROBE_DEFER ||
++        sleep_pin == -EPROBE_DEFER)
++        return -EPROBE_DEFER;
++    if (!gpio_is_valid(irq_pin) || !gpio_is_valid(reset_pin) ||
++        !gpio_is_valid(status_pin) || !gpio_is_valid(vdd_pin) ||
++        !gpio_is_valid(sleep_pin))
++        return -EINVAL;
++
++    ret = Nanosic_GPIO_register(vdd_pin,reset_pin,status_pin,irq_pin,sleep_pin);
++    if(ret < 0) {
++        dbgprint(ERROR_LEVEL,"GPIO register ERROR!\n\n");
++        goto _err1;
++    }
++
++    /*initialize 8030 pm*/
++    ret = Nanosic_PM_init();
++    if (ret)
++        goto _err_gpio;
++
++    /* Status reports may arrive as soon as the I2C IRQ is installed. */
++    ret = Nanosic_cache_init();
++    if (ret)
++        goto _err_pm;
++
++    WRITE_ONCE(gHallStatus, 0);
++
++    /*initialize i2c module*/
++    mutex_lock(&g_nanosic_hw_lock);
++    I2client = Nanosic_i2c_register(irq_pin,irq_flags,client->adapter->nr,client->addr);
++    if (IS_ERR(I2client)) {
++        ret = PTR_ERR(I2client);
++        I2client = NULL;
++    } else {
++        I2client->dev = &client->dev;
++        gI2c_client = I2client;
++        i2c_set_clientdata(client,I2client);
++    }
++    mutex_unlock(&g_nanosic_hw_lock);
++    if (!I2client)
++        goto _err_cache;
++
++    /*i2c device can wakeup system*/
++    ret = device_init_wakeup(&client->dev, true);
++    if (ret)
++        goto _err_i2c;
++
++    ret = xiaomi_keyboard_init(I2client);
++    if (ret < 0)
++        goto _err_wakeup;
++
++    /* The HID devices are created only by a valid attached status report. */
++    ret = Nanosic_chardev_register();
++    if(ret < 0)
++        goto _err_keyboard;
++
++    initial = true;
++    ret = Nanosic_i2c_request_status(I2client);
++    if (ret != I2C_DATA_LENGTH_WRITE)
++        dbgprint(ERROR_LEVEL, "initial keyboard status query failed: %d\n", ret);
++    dbgprint(ALERT_LEVEL,"probe nanosic driver\n");
++
++    return 0;
++
++_err_keyboard:
++    xiaomi_keyboard_deinit();
++_err_wakeup:
++    device_init_wakeup(&client->dev, false);
++_err_i2c:
++    Nanosic_GPIO_irq_release();
++    mutex_lock(&g_nanosic_hw_lock);
++    gI2c_client = NULL;
++    i2c_set_clientdata(client, NULL);
++    mutex_unlock(&g_nanosic_hw_lock);
++    Nanosic_i2c_release(I2client);
++    /* The IRQ workqueue is drained, so it cannot recreate a HID device. */
++    Nanosic_input_release();
++_err_cache:
++    Nanosic_cache_release();
++_err_pm:
++    Nanosic_PM_free();
++_err_gpio:
++    Nanosic_GPIO_release();
++    return ret < 0 ? ret : -ENODEV;
++_err1:
++    return ret < 0 ? ret : -ENODEV;
++}
++
++static int nanosic_803_remove(struct i2c_client *client)
++{
++    struct nano_i2c_client* I2client=NULL;
++
++    dbgprint(ALERT_LEVEL,"remove\n");
++    if(initial == false)
++        return 0;
++    initial = false;
++
++    I2client = i2c_get_clientdata(client);
++
++    /*release chardev module*/
++    Nanosic_chardev_release();
++
++    /* Exclude recovery while invalidating and freeing its client storage. */
++    mutex_lock(&g_nanosic_lifecycle_lock);
++
++    /*stop panel callbacks and drain their work before releasing PM/I2C state*/
++    xiaomi_keyboard_deinit();
++
++    device_init_wakeup(&client->dev, false);
++
++    Nanosic_PM_free();
++
++    /* Synchronize the status IRQ before invalidating its I2C/input target. */
++    Nanosic_GPIO_irq_release();
++
++    /* Stop publishing the I2C client before draining IRQ/workqueue users. */
++    mutex_lock(&g_nanosic_hw_lock);
++    gI2c_client = NULL;
++    i2c_set_clientdata(client, NULL);
++    mutex_unlock(&g_nanosic_hw_lock);
++
++    /*release the main I2C IRQ/workqueue before freeing its GPIO pin*/
++    Nanosic_i2c_release(I2client);
++    /* The drained workqueue can no longer recreate an attached HID device. */
++    Nanosic_input_release();
++    Nanosic_GPIO_release();
++
++    Nanosic_cache_release();
++
++    mutex_unlock(&g_nanosic_lifecycle_lock);
++
++    dbgprint(ALERT_LEVEL,"remove nanosic driver\n");
++
++    return 0;
++}
++
++static const struct of_device_id nanosic_803_of_match[] = {
++	{.compatible = "nanosic,803",},
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(of, nanosic_803_of_match);
++
++static const struct i2c_device_id nanosic_803_i2c_id[] = {
++    { "nanosic,803", 0 },
++    { }
++};
++MODULE_DEVICE_TABLE(i2c, nanosic_803_i2c_id);
++
++static int xiaomi_keyboard_init(struct nano_i2c_client* i2c_client)
++{
++    int ret = 0;
++    dbgprint(ALERT_LEVEL,"xiaomi_keyboard_init: enter\n");
++    mdata = kzalloc(sizeof(struct xiaomi_keyboard_data), GFP_KERNEL);
++    if (!mdata)
++        return -ENOMEM;
++
++    mdata->dev_pm_suspend = false;
++    mdata->irq = i2c_client->irqno;
++    dbgprint(ALERT_LEVEL,"xiaomi_keyboard_init:irq:%d",mdata->irq);
++    mdata->event_wq = create_singlethread_workqueue("kb-event-queue");
++    if (!mdata->event_wq) {
++        dbgprint(ALERT_LEVEL,"xiaomi_keyboard_init:Can not create work thread for suspend/resume!!");
++        ret = -ENOMEM;
++        goto err_free;
++    }
++    INIT_WORK(&mdata->early_resume_work, keyboard_early_resume_work);
++    INIT_WORK(&mdata->resume_work, keyboard_resume_work);
++    INIT_WORK(&mdata->early_suspend_work, keyboard_early_suspend_work);
++    INIT_WORK(&mdata->suspend_work, keyboard_suspend_work);
++
++    if (active_panel) {
++        mdata->notifier_cookie = panel_event_notifier_register(PANEL_EVENT_NOTIFICATION_PRIMARY,
++                                                               PANEL_EVENT_NOTIFIER_CLIENT_KEYBOARD,
++                                                               active_panel,
++                                                               keyboard_drm_notifier_callback,
++                                                               (void *)mdata);
++        if (!mdata->notifier_cookie) {
++            dbgprint(ALERT_LEVEL,"xiaomi_keyboard_init:register drm_notifier failed. cookie=%s\n",
++                     (char *)mdata->notifier_cookie);
++            ret = -ENODEV;
++            goto err_destroy_workqueue;
++        }
++    }
++    dbgprint(ALERT_LEVEL,"xiaomi_keyboard_init: success. \n");
++    return ret;
++
++err_destroy_workqueue:
++    destroy_workqueue(mdata->event_wq);
++err_free:
++    kfree(mdata);
++    mdata = NULL;
++    return ret;
++}
++
++static int xiaomi_keyboard_disable_irq_wake_locked(
++        struct xiaomi_keyboard_data *keyboard_data)
++{
++    int first_err = 0;
++    int ret;
++
++    lockdep_assert_held(&g_nanosic_hw_lock);
++
++    if (keyboard_data->status_irq_wake_enabled) {
++        ret = disable_irq_wake(g_wakeup_irqno);
++        if (!ret)
++            keyboard_data->status_irq_wake_enabled = false;
++        else
++            first_err = ret;
++    }
++
++    if (keyboard_data->main_irq_wake_enabled) {
++        ret = disable_irq_wake(keyboard_data->irq);
++        if (!ret)
++            keyboard_data->main_irq_wake_enabled = false;
++        else if (!first_err)
++            first_err = ret;
++    }
++
++    return first_err;
++}
++
++static void xiaomi_keyboard_deinit(void)
++{
++    if (!mdata)
++        return;
++
++    if (mdata->notifier_cookie) {
++        panel_event_notifier_unregister(mdata->notifier_cookie);
++        mdata->notifier_cookie = NULL;
++    }
++
++    if (mdata->event_wq) {
++        destroy_workqueue(mdata->event_wq);
++        mdata->event_wq = NULL;
++    }
++
++    mutex_lock(&g_nanosic_hw_lock);
++    if (xiaomi_keyboard_disable_irq_wake_locked(mdata))
++        dbgprint(ERROR_LEVEL,"failed to disable an IRQ wake source\n");
++    mdata->dev_pm_suspend = false;
++    g_nanosic_hw_suspended = false;
++    mutex_unlock(&g_nanosic_hw_lock);
++
++    kfree(mdata);
++    mdata = NULL;
++}
++
++static void keyboard_early_resume_work(struct work_struct *work)
++{
++    int ret = 0;
++
++    (void)work;
++    dbgprint(ALERT_LEVEL,"keyboard_early_resume_work: enter\n");
++    ret = Nanosic_cache_put();
++    if(ret < 0)
++        dbgprint(ERROR_LEVEL,"keyboard_early_resume_work: Nanosic_cache_put err:%d\n",ret);
++    ret = nanosic_set_panel_power(true, true);
++    if (ret < 0)
++        dbgprint(ERROR_LEVEL,"keyboard_early_resume_work: wake err:%d\n",ret);
++    if (gI2c_client)
++        Nanosic_workQueue_schedule(gI2c_client->worker);
++    ret = Nanosic_RequestGensor_notify();
++    if(ret < 0)
++        dbgprint(ERROR_LEVEL,"keyboard_early_resume_work: Nanosic_RequestGensor_notify err:%d\n",ret);
++    ret = Nanosic_Hall_notify(gpio_hall_n_pin, gpio_hall_s_pin);
++    if(ret < 0)
++        dbgprint(ERROR_LEVEL,"keyboard_early_resume_work: Nanosic_Hall_notify err:%d\n",ret);
++}
++
++static void keyboard_resume_work(struct work_struct *work)
++{
++    int ret = 0;
++
++    (void)work;
++    dbgprint(ALERT_LEVEL,"keyboard_resume_work: enter\n");
++    ret = send_screen_state(SCREEN_ON);
++    dbgprint(ALERT_LEVEL,"keyboard_resume_work: send screen on:%d\n", ret);
++}
++
++static void keyboard_early_suspend_work(struct work_struct *work)
++{
++    int ret = 0;
++
++    (void)work;
++    dbgprint(ALERT_LEVEL,"keyboard_early_suspend_work: enter\n");
++    ret = send_screen_state(SCREEN_OFF);
++    dbgprint(ALERT_LEVEL,"keyboard_early_suspend_work: send screen off:%d\n", ret);
++}
++
++static void keyboard_suspend_work(struct work_struct *work)
++{
++    int ret;
++
++    (void)work;
++    dbgprint(ALERT_LEVEL,"keyboard_suspend_work: enter\n");
++    ret = nanosic_set_panel_power(false, false);
++    if (ret < 0)
++        dbgprint(ERROR_LEVEL,"keyboard_suspend_work: sleep err:%d\n",ret);
++}
++
++static int xiaomi_keyboard_pm_suspend(struct device *dev)
++{
++    struct nano_i2c_client *i2c_client;
++    int ret;
++
++    (void)dev;
++    if (!mdata)
++        return -ENODEV;
++
++    dbgprint(ALERT_LEVEL,"xiaomi_keyboard_pm_suspend: enter, enable_irq_wake\n");
++
++    mutex_lock(&g_nanosic_hw_lock);
++    if (mdata->dev_pm_suspend) {
++        ret = 0;
++        goto out_unlock;
++    }
++    if (!g_nanosic_hw_ready || g_nanosic_hw_recovering) {
++        ret = -EBUSY;
++        goto out_unlock;
++    }
++    if (g_nanosic_hw_suspended) {
++        ret = -EALREADY;
++        goto out_unlock;
++    }
++
++    ret = xiaomi_keyboard_disable_irq_wake_locked(mdata);
++    if (ret)
++        goto out_unlock;
++
++    i2c_client = gI2c_client;
++    if (!i2c_client || !i2c_client->irq_registered ||
++        !Nanosic_GPIO_irq_registered_locked()) {
++        ret = -ENXIO;
++        goto out_unlock;
++    }
++
++    ret = enable_irq_wake(mdata->irq);
++    if (ret)
++        goto out_unlock;
++    mdata->main_irq_wake_enabled = true;
++
++    ret = enable_irq_wake(g_wakeup_irqno);
++    if (ret) {
++        int rollback_ret;
++
++        rollback_ret = xiaomi_keyboard_disable_irq_wake_locked(mdata);
++        if (rollback_ret)
++            dbgprint(ERROR_LEVEL,"failed to roll back IRQ wake: %d\n",
++                     rollback_ret);
++        goto out_unlock;
++    }
++    mdata->status_irq_wake_enabled = true;
++
++    g_nanosic_hw_suspended = true;
++    mdata->dev_pm_suspend = true;
++    ret = 0;
++
++out_unlock:
++    mutex_unlock(&g_nanosic_hw_lock);
++    return ret;
++}
++
++static int xiaomi_keyboard_pm_resume(struct device *dev)
++{
++    int ret;
++
++    (void)dev;
++    if (!mdata)
++        return 0;
++
++    dbgprint(ALERT_LEVEL,"xiaomi_keyboard_pm_resume enter, disable_irq_wake\n");
++
++    mutex_lock(&g_nanosic_hw_lock);
++    ret = xiaomi_keyboard_disable_irq_wake_locked(mdata);
++    g_nanosic_hw_suspended = false;
++    mdata->dev_pm_suspend = false;
++    /* Complete an IRQ read deferred while the I2C controller was suspended. */
++    if (gI2c_client && gI2c_client->read_pending) {
++        gI2c_client->read_pending = false;
++        Nanosic_workQueue_schedule(gI2c_client->worker);
++    }
++    mutex_unlock(&g_nanosic_hw_lock);
++
++    if (ret)
++        dbgprint(ERROR_LEVEL,"xiaomi_keyboard_pm_resume: disable IRQ wake failed: %d\n",ret);
++    return ret;
++}
++
++static const struct dev_pm_ops xiaomi_keyboard_pm_ops = {
++    .suspend = xiaomi_keyboard_pm_suspend,
++    .resume = xiaomi_keyboard_pm_resume,
++};
++
++static void keyboard_drm_notifier_callback(enum panel_event_notifier_tag notifier_tag,
++                                           struct panel_event_notification *notification,
++                                           void *client_data)
++{
++    struct xiaomi_keyboard_data *mclient_data = (struct xiaomi_keyboard_data *)client_data;
++
++    (void)notifier_tag;
++    if (!notification || !mclient_data || !mclient_data->event_wq)
++    {
++        dbgprint(ERROR_LEVEL, "Invalid notification\n");
++        return;
++    }
++
++    switch (notification->notif_type)
++    {
++    case DRM_PANEL_EVENT_BLANK:
++    case DRM_PANEL_EVENT_BLANK_LP:
++        if (notification->notif_data.early_trigger)
++        {
++            queue_work(mclient_data->event_wq, &mclient_data->early_suspend_work);
++            dbgprint(ALERT_LEVEL, "keyboard_drm_notifier_callback early_trigger keyboard suspend\n");
++        }
++        else
++        {
++            queue_work(mclient_data->event_wq, &mclient_data->suspend_work);
++            dbgprint(ALERT_LEVEL, "keyboard_drm_notifier_callback keyboard suspend\n");
++        }
++        break;
++    case DRM_PANEL_EVENT_UNBLANK:
++        if (notification->notif_data.early_trigger)
++        {
++            queue_work(mclient_data->event_wq, &mclient_data->early_resume_work);
++            dbgprint(ALERT_LEVEL, "keyboard_drm_notifier_callback early_trigger keyboard resume\n");
++        }
++        else
++        {
++            queue_work(mclient_data->event_wq, &mclient_data->resume_work);
++            dbgprint(ALERT_LEVEL, "keyboard_drm_notifier_callback keyboard resume\n");
++        }
++        break;
++    default:
++        dbgprint(DEBUG_LEVEL, "keyboard_drm_notifier_callback notif_type=%d\n", notification->notif_type);
++        break;
++    }
++}
++
++static struct i2c_driver nanosic_803_driver = {
++	.probe		= nanosic_803_probe,
++	.remove		= nanosic_803_remove,
++	.driver = {
++		.name	= "nanosic,803",
++		.owner = THIS_MODULE,
++		.of_match_table = of_match_ptr(nanosic_803_of_match),
++        .pm = &xiaomi_keyboard_pm_ops,
++	},
++    .id_table       = nanosic_803_i2c_id,
++	.detect         = Nanosic_i2c_detect,
++};
++
++static __init
++int nanosic_driver_init(void)
++{
++    int ret;
++
++    ret = i2c_add_driver(&nanosic_803_driver);
++
++    return ret;
++}
++
++static __exit
++void nanosic_driver_exit(void)
++{
++    i2c_del_driver(&nanosic_803_driver);
++}
++
++module_init(nanosic_driver_init);
++module_exit(nanosic_driver_exit);
++MODULE_LICENSE("GPL");
++MODULE_AUTHOR("bin.yuan@nanosic.com");
+diff --git a/drivers/input/keyboard/nanosic_driver/nano_gpio.c b/drivers/input/keyboard/nanosic_driver/nano_gpio.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..00b44466e6bf5939e4d57c71477828159622b72a
+--- /dev/null
++++ b/drivers/input/keyboard/nanosic_driver/nano_gpio.c
+@@ -0,0 +1,889 @@
++/** ***************************************************************************
++ * @file nano_gpio.c
++ *
++ * @brief nanosic gpio file
++ *
++ * <em>Copyright (C) 2010, Nanosic, Inc.  All rights reserved.</em>
++ * Author : Bin.yuan bin.yuan@nanosic.com
++ * */
++
++/*
++ * This software is licensed under the terms of the GNU General Public
++ * License version 2, as published by the Free Software Foundation, and
++ * may be copied, distributed, and modified under those terms.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ */
++
++#include <linux/module.h>
++#include <linux/timer.h>
++#include <linux/jiffies.h>
++#include <linux/delay.h>
++#include <linux/gpio.h>
++#include <linux/gpio/consumer.h>
++#include "nano_macro.h"
++#include <linux/interrupt.h>
++
++static bool registered  = false;
++static int gpio_reset_pin = -1;
++static int gpio_status_pin = -1;
++static int gpio_vdd_pin = -1;
++static int gpio_irq_pin = -1;
++static int gpio_sleep_pin = -1;
++static struct gpio_desc *gpio_reset_desc;
++static struct gpio_desc *gpio_status_desc;
++static struct gpio_desc *gpio_vdd_desc;
++static struct gpio_desc *gpio_irq_desc;
++static struct gpio_desc *gpio_sleep_desc;
++static int sleep_pin_status = -1;
++int g_wakeup_irqno  = -1;
++static bool wakeup_irq_registered;
++int gpio_hall_n_pin = -1;
++int gpio_hall_s_pin = -1;
++
++bool g_panel_status = false;/*1:on, 0:off*/
++DEFINE_MUTEX(g_nanosic_lifecycle_lock);
++DEFINE_MUTEX(g_nanosic_hw_lock);
++bool g_nanosic_hw_ready;
++bool g_nanosic_hw_recovering;
++bool g_nanosic_hw_suspended;
++
++#define SUPPORT_GPIO_SLEEP_FUNCTION
++#define NANOSIC_GPIO_BASE 301
++#define NANOSIC_GPIO_OFFSET_MAX 255
++#define NANOSIC_WAKE_IRQ_FLAGS (IRQF_TRIGGER_RISING | IRQF_ONESHOT)
++
++static bool nanosic_gpio_available_locked(void)
++{
++    lockdep_assert_held(&g_nanosic_hw_lock);
++
++    return registered && g_nanosic_hw_ready &&
++           !g_nanosic_hw_recovering && !g_nanosic_hw_suspended;
++}
++
++static int nanosic_gpio_safe_levels_locked(void)
++{
++    int first_err = 0;
++    int err;
++
++    lockdep_assert_held(&g_nanosic_hw_lock);
++
++    if (gpio_reset_desc) {
++        err = gpiod_direction_output_raw(gpio_reset_desc, 0);
++        if (err)
++            first_err = err;
++    }
++    if (gpio_sleep_desc) {
++        err = gpiod_direction_output_raw(gpio_sleep_desc, 0);
++        if (err && !first_err)
++            first_err = err;
++        else if (!err)
++            sleep_pin_status = 0;
++    }
++    if (gpio_vdd_desc) {
++        err = gpiod_direction_output_raw(gpio_vdd_desc, 0);
++        if (err && !first_err)
++            first_err = err;
++    }
++
++    return first_err;
++}
++
++/** ************************************************************************//**
++ * @brief   Nanosic_wakeup_irq
++ *          GPIO 唤醒中断处理程序
++ ** */
++static irqreturn_t
++Nanosic_wakeup_irq(int irq, void *dev_id)
++{
++    struct nano_i2c_client *i2c_client = READ_ONCE(gI2c_client);
++
++    if (!READ_ONCE(g_panel_status) && i2c_client && i2c_client->dev &&
++        i2c_client->input_dev) {
++        pm_wakeup_event(i2c_client->dev, 1000);
++
++        spin_lock(&i2c_client->input_report_lock);
++
++        input_report_key(i2c_client->input_dev,KEY_WAKEUP,1);
++        input_sync(i2c_client->input_dev);
++        input_report_key(i2c_client->input_dev,KEY_WAKEUP,0);
++        input_sync(i2c_client->input_dev);
++
++        spin_unlock(&i2c_client->input_report_lock);
++        dbgprint(ALERT_LEVEL,"Nanosic_wakeup_irq wakeup panel\n");
++    }
++
++	return IRQ_HANDLED;
++}
++
++/** ************************************************************************//**
++ *  @func Nanosic_GPIO_register
++ *
++ *  @brief gpio申请及配置
++ *
++ ** */
++int
++Nanosic_GPIO_register(int vdd_pin,int reset_pin, int status_pin, int irq_pin,int sleep_pin)
++{
++    bool irq_requested = false;
++    bool reset_requested = false;
++    bool sleep_requested = false;
++    bool status_requested = false;
++    bool vdd_requested = false;
++    int err;
++
++    if (!gpio_is_valid(vdd_pin) || !gpio_is_valid(reset_pin) ||
++        !gpio_is_valid(status_pin) || !gpio_is_valid(irq_pin) ||
++        !gpio_is_valid(sleep_pin)) {
++        dbgprint(ERROR_LEVEL,"invalid pin value\n");
++        return -EINVAL;
++    }
++
++    mutex_lock(&g_nanosic_hw_lock);
++    if (registered) {
++        err = -EBUSY;
++        goto out_unlock;
++    }
++
++    g_nanosic_hw_ready = false;
++    g_nanosic_hw_recovering = false;
++    g_nanosic_hw_suspended = false;
++    wakeup_irq_registered = false;
++    sleep_pin_status = -1;
++
++    gpio_reset_desc = gpio_to_desc(reset_pin);
++    gpio_status_desc = gpio_to_desc(status_pin);
++    gpio_vdd_desc = gpio_to_desc(vdd_pin);
++    gpio_irq_desc = gpio_to_desc(irq_pin);
++    gpio_sleep_desc = gpio_to_desc(sleep_pin);
++    if (IS_ERR_OR_NULL(gpio_reset_desc) ||
++        IS_ERR_OR_NULL(gpio_status_desc) ||
++        IS_ERR_OR_NULL(gpio_vdd_desc) ||
++        IS_ERR_OR_NULL(gpio_irq_desc) ||
++        IS_ERR_OR_NULL(gpio_sleep_desc)) {
++        err = -ENODEV;
++        goto err_clear;
++    }
++
++    gpio_reset_pin = reset_pin;
++    gpio_status_pin = status_pin;
++    gpio_vdd_pin = vdd_pin;
++    gpio_irq_pin = irq_pin;
++    gpio_sleep_pin = sleep_pin;
++    dbgprint(ERROR_LEVEL,"Nanosic_GPIO_register :gpio_reset_pin:%d,gpio_status_pin:%d,gpio_vdd_pin:%d,gpio_irq_pin:%d\n",gpio_reset_pin,gpio_status_pin,gpio_vdd_pin,gpio_irq_pin);
++
++    err = gpio_request(gpio_reset_pin,"nanosic-reset");
++    if (err)
++        goto err_clear;
++    reset_requested = true;
++
++    err = gpio_request(gpio_sleep_pin,"nanosic-sleep");
++    if (err)
++        goto err_free;
++    sleep_requested = true;
++
++    err = gpio_request(gpio_status_pin,"nanosic-status");
++    if (err)
++        goto err_free;
++    status_requested = true;
++
++    err = gpio_request(gpio_irq_pin,"nanosic-irq");
++    if (err)
++        goto err_free;
++    irq_requested = true;
++
++    err = gpio_request(gpio_vdd_pin,"nanosic-vdd");
++    if (err)
++        goto err_free;
++    vdd_requested = true;
++
++    err = gpiod_direction_output_raw(gpio_reset_desc,0);
++    if (err)
++        goto err_safe;
++    err = gpiod_direction_output_raw(gpio_sleep_desc,0);
++    if (err)
++        goto err_safe;
++    err = gpiod_direction_input(gpio_status_desc);
++    if (err)
++        goto err_safe;
++    err = gpiod_direction_input(gpio_irq_desc);
++    if (err)
++        goto err_safe;
++    err = gpiod_direction_output_raw(gpio_vdd_desc,1);
++    if (err)
++        goto err_safe;
++
++    msleep(2);
++    err = gpiod_direction_output_raw(gpio_reset_desc, 1);
++    if (err)
++        goto err_safe;
++    err = gpiod_direction_output_raw(gpio_sleep_desc, 1);
++    if (err)
++        goto err_safe;
++    sleep_pin_status = 1;
++
++    g_wakeup_irqno = gpiod_to_irq(gpio_status_desc);
++    if (g_wakeup_irqno < 0) {
++        err = g_wakeup_irqno;
++        goto err_safe;
++    }
++    err = request_threaded_irq(g_wakeup_irqno, NULL, Nanosic_wakeup_irq,
++                               NANOSIC_WAKE_IRQ_FLAGS, "8030_io_wakeup",
++                               &gpio_status_pin);
++    if (err)
++        goto err_safe;
++
++    wakeup_irq_registered = true;
++    registered = true;
++    g_nanosic_hw_ready = true;
++    g_nanosic_hw_recovering = false;
++    g_nanosic_hw_suspended = false;
++    WRITE_ONCE(g_panel_status, true);
++    mutex_unlock(&g_nanosic_hw_lock);
++
++    dbgprint(ERROR_LEVEL,"register gpio succeed\n");
++    return 0;
++
++err_safe:
++    if (nanosic_gpio_safe_levels_locked())
++        dbgprint(ERROR_LEVEL,"failed to put GPIOs in safe state\n");
++err_free:
++    if (vdd_requested)
++        gpio_free(gpio_vdd_pin);
++    if (irq_requested)
++        gpio_free(gpio_irq_pin);
++    if (status_requested)
++        gpio_free(gpio_status_pin);
++    if (sleep_requested)
++        gpio_free(gpio_sleep_pin);
++    if (reset_requested)
++        gpio_free(gpio_reset_pin);
++err_clear:
++    gpio_reset_desc = NULL;
++    gpio_status_desc = NULL;
++    gpio_vdd_desc = NULL;
++    gpio_irq_desc = NULL;
++    gpio_sleep_desc = NULL;
++    gpio_reset_pin = -1;
++    gpio_status_pin = -1;
++    gpio_vdd_pin = -1;
++    gpio_irq_pin = -1;
++    gpio_sleep_pin = -1;
++    g_wakeup_irqno = -1;
++    sleep_pin_status = -1;
++    wakeup_irq_registered = false;
++out_unlock:
++    mutex_unlock(&g_nanosic_hw_lock);
++    return err;
++}
++
++/** ************************************************************************//**
++ *  @func Nanosic_GPIO_recovery
++ *
++ *  @brief 操作gpio时序使803进入出厂恢复
++ *
++ ** */
++#if 0
++int
++Nanosic_GPIO_recovery(struct nano_i2c_client* client , char* data, int datalen)
++{
++    int err = -1;
++    int result = -EIO;
++    char readbuf[I2C_DATA_LENGTH_READ]={0};
++    int read_retry = 30;
++    int write_retry = 30;
++
++    if(IS_ERR_OR_NULL(data) || IS_ERR_OR_NULL(client) || datalen <= 0){
++        dbgprint(ERROR_LEVEL,"fail recovery reason invalid argment\n");
++        return err;
++    }
++
++    if(registered == false){
++        dbgprint(ERROR_LEVEL,"need register first\n");
++        return err;
++    }
++
++    if(client->irqno <= 0) {
++        dbgprint(INFO_LEVEL,"Nanosic_GPIO_recovery: Nanosic_timer_release\n");
++        Nanosic_timer_release();							/*定时器测试模式,中断不使用情况下使用*/
++    }else if (client->irq_registered) {
++        dbgprint(INFO_LEVEL,"Nanosic_GPIO_recovery: free_irq\n");
++        free_irq(client->irqno,client);				/*irq需要切换成input模式,这里先关闭中断,结束时再次注册*/
++        client->irq_registered = false;
++    }
++
++    Nanosic_GPIO_irq_release();
++    Nanosic_workQueue_flush(client->worker);
++
++    gpiod_set_raw_value(gpio_to_desc(gpio_reset_pin),0);	/*output 0 from reset pin*/
++
++    mdelay(2);
++    /*status/sleep/irq switch to output mode*/
++    gpiod_direction_output_raw(gpio_to_desc(gpio_status_pin),0);	/*output 0 from status pin*/
++    gpiod_direction_output_raw(gpio_to_desc(gpio_sleep_pin),0);	/*output 0 from sleep pin */
++    gpiod_direction_output_raw(gpio_to_desc(gpio_irq_pin),0);	/*output 0 from irq pin */
++
++    mdelay(2);
++
++    gpiod_set_raw_value(gpio_to_desc(gpio_status_pin),1);	/*output 1 from status pin*/
++    gpiod_set_raw_value(gpio_to_desc(gpio_sleep_pin),1);	/*output 1 from sleep pin*/
++
++    mdelay(2);							/*等待sleep/status输出电平稳定*/
++
++    gpiod_set_raw_value(gpio_to_desc(gpio_reset_pin),1);	/*output 1 from reset pin*/
++    dbgprint(DEBUG_LEVEL,"control 803 reset\n");
++
++    /*延时350ms,等待803进入boot模式*/
++    mdelay(350);
++
++    while(read_retry > 0)
++    {   /*查询803是否进入boot模式,读3次*/
++        err = Nanosic_i2c_read(client,readbuf,sizeof(readbuf));
++        result = err;
++        if(err > 0){
++            rawdata_show("boot recv",readbuf,sizeof(readbuf));
++            break;
++        }
++        mdelay(30);
++        read_retry--;
++        dbgprint(ERROR_LEVEL,"i2c read retry %d\n",read_retry);
++    }
++
++    if(err > 0)/*已经进入boot模式*/
++    {
++        mdelay(2);
++        while(write_retry > 0)
++        {
++            dbgprint(DEBUG_LEVEL,"send recovery command\n");
++            /*803 reset后有500ms的i2c通讯窗口期,需要在500ms之内发送恢复出厂command指令*/
++            err = Nanosic_i2c_write(client,data,datalen);
++            result = err;
++            dbgprint(DEBUG_LEVEL,"i2c write ret=%d\n",err);
++            if(err > 0){
++                dbgprint(DEBUG_LEVEL,"send recovery command succeed\n");
++                break;
++            }
++            mdelay(30);
++            write_retry--;
++            dbgprint(DEBUG_LEVEL,"i2c write fail then retry %d\n",write_retry);
++        }
++    }
++
++    gpiod_direction_input(gpio_to_desc(gpio_status_pin));	/*switch to input mode*/
++    gpiod_direction_input(gpio_to_desc(gpio_irq_pin));		/*switch to input mode*/
++    gpiod_set_raw_value(gpio_to_desc(gpio_sleep_pin),1);	/*sleep继续保持高电平*/
++
++    if(client->irqno <= 0) {
++        dbgprint(ERROR_LEVEL,"Nanosic_GPIO_recovery: Nanosic_timer_register\n");
++        Nanosic_timer_register(client);
++    }else{																		/*重新注册中断*/
++        err = request_threaded_irq(client->irqno, NULL, Nanosic_i2c_irq, client->irqflags, "8030_io_irq", client);
++        if (err < 0) {
++            dbgprint(ERROR_LEVEL,"Could not register for %s interrupt, irq = %d, ret = %d, irqflags = 0x%x\n","8030_io_irq", client->irqno, err,client->irqflags);
++            result = err;
++        } else
++            client->irq_registered = true;
++    }
++
++    if(gpio_is_valid(gpio_status_pin))
++    {
++        g_wakeup_irqno = gpio_to_irq(gpio_status_pin);
++        err = request_threaded_irq(g_wakeup_irqno, NULL, Nanosic_wakeup_irq, IRQF_TRIGGER_FALLING | IRQF_ONESHOT | IRQF_NO_SUSPEND, "8030_io_wakeup", (void*)&gpio_status_pin);
++        if (err < 0) {
++            dbgprint(ERROR_LEVEL,"Could not register for %s interrupt, irq = %d, ret = %d\n","8030_io_wakeup", g_wakeup_irqno, err);
++            result = err;
++        } else
++            wakeup_irq_registered = true;
++    }
++
++    return result;
++}
++#endif
++
++static void nanosic_gpio_irq_release_locked(void)
++{
++    lockdep_assert_held(&g_nanosic_hw_lock);
++
++    if (!wakeup_irq_registered)
++        return;
++
++    free_irq(g_wakeup_irqno, &gpio_status_pin);
++    wakeup_irq_registered = false;
++}
++
++static int nanosic_gpio_irq_register_locked(void)
++{
++    int err;
++
++    lockdep_assert_held(&g_nanosic_hw_lock);
++    if (!gpio_status_desc)
++        return -ENODEV;
++
++    g_wakeup_irqno = gpiod_to_irq(gpio_status_desc);
++    if (g_wakeup_irqno < 0)
++        return g_wakeup_irqno;
++
++    err = request_threaded_irq(g_wakeup_irqno, NULL, Nanosic_wakeup_irq,
++                               NANOSIC_WAKE_IRQ_FLAGS, "8030_io_wakeup",
++                               &gpio_status_pin);
++    if (!err)
++        wakeup_irq_registered = true;
++
++    return err;
++}
++
++int Nanosic_GPIO_recovery(struct nano_i2c_client *client, char *data,
++                          int datalen)
++{
++    bool main_irq_registered;
++    bool wakeup_irq_was_registered;
++    int restore_err = 0;
++    int err;
++    int result = -EIO;
++    char readbuf[I2C_DATA_LENGTH_READ] = { 0 };
++    int read_retry = 30;
++    int write_retry = 30;
++
++    if (IS_ERR_OR_NULL(data) || IS_ERR_OR_NULL(client) ||
++        datalen != I2C_DATA_LENGTH_WRITE)
++        return -EINVAL;
++
++    /* Pin client storage until recovery has restored or disabled all IRQs. */
++    mutex_lock(&g_nanosic_lifecycle_lock);
++    mutex_lock(&g_nanosic_hw_lock);
++    if (!registered || !g_nanosic_hw_ready || client != gI2c_client) {
++        result = -ENODEV;
++        goto out_unlock_state;
++    }
++    if (g_nanosic_hw_recovering) {
++        result = -EBUSY;
++        goto out_unlock_state;
++    }
++    if (g_nanosic_hw_suspended) {
++        result = -EHOSTDOWN;
++        goto out_unlock_state;
++    }
++    g_nanosic_hw_recovering = true;
++    main_irq_registered = client->irq_registered;
++    wakeup_irq_was_registered = wakeup_irq_registered;
++    mutex_unlock(&g_nanosic_hw_lock);
++
++    if (main_irq_registered) {
++        free_irq(client->irqno, client);
++        mutex_lock(&g_nanosic_hw_lock);
++        client->irq_registered = false;
++        mutex_unlock(&g_nanosic_hw_lock);
++    }
++
++    Nanosic_GPIO_irq_release();
++    Nanosic_workQueue_flush(client->worker);
++    Nanosic_input_release();
++    WRITE_ONCE(gHallStatus, 0);
++
++    mutex_lock(&g_nanosic_hw_lock);
++    if (!registered || !g_nanosic_hw_ready || client != gI2c_client) {
++        result = -ENODEV;
++        restore_err = result;
++        goto restore_irqs;
++    }
++
++    err = gpiod_direction_output_raw(gpio_reset_desc, 0);
++    if (err) {
++        result = err;
++        goto restore_directions;
++    }
++    mdelay(2);
++
++    err = gpiod_direction_output_raw(gpio_status_desc, 0);
++    if (err) {
++        result = err;
++        goto restore_directions;
++    }
++    err = gpiod_direction_output_raw(gpio_sleep_desc, 0);
++    if (err) {
++        result = err;
++        goto restore_directions;
++    }
++    sleep_pin_status = 0;
++    err = gpiod_direction_output_raw(gpio_irq_desc, 0);
++    if (err) {
++        result = err;
++        goto restore_directions;
++    }
++
++    mdelay(2);
++    err = gpiod_direction_output_raw(gpio_status_desc, 1);
++    if (err) {
++        result = err;
++        goto restore_directions;
++    }
++    err = gpiod_direction_output_raw(gpio_sleep_desc, 1);
++    if (err) {
++        result = err;
++        goto restore_directions;
++    }
++    sleep_pin_status = 1;
++    mdelay(2);
++    err = gpiod_direction_output_raw(gpio_reset_desc, 1);
++    if (err) {
++        result = err;
++        goto restore_directions;
++    }
++    mdelay(350);
++
++    while (read_retry-- > 0) {
++        err = Nanosic_i2c_read_locked(client, readbuf, sizeof(readbuf));
++        result = err;
++        if (err == (int)sizeof(readbuf))
++            break;
++        mdelay(30);
++    }
++
++    if (err == (int)sizeof(readbuf)) {
++        mdelay(2);
++        while (write_retry-- > 0) {
++            err = Nanosic_i2c_write_locked(client, data, datalen);
++            result = err;
++            if (err == datalen)
++                break;
++            mdelay(30);
++        }
++    }
++
++restore_directions:
++    err = gpiod_direction_input(gpio_status_desc);
++    if (err && !restore_err)
++        restore_err = err;
++    err = gpiod_direction_input(gpio_irq_desc);
++    if (err && !restore_err)
++        restore_err = err;
++    err = gpiod_direction_output_raw(gpio_sleep_desc, 1);
++    if (err && !restore_err)
++        restore_err = err;
++    else if (!err)
++        sleep_pin_status = 1;
++
++restore_irqs:
++    if (main_irq_registered && !restore_err) {
++        err = request_threaded_irq(client->irqno, NULL, Nanosic_i2c_irq,
++                                   client->irqflags, "8030_io_irq", client);
++        if (err)
++            restore_err = err;
++        else
++            client->irq_registered = true;
++    }
++
++    if (wakeup_irq_was_registered && !restore_err) {
++        err = nanosic_gpio_irq_register_locked();
++        if (err)
++            restore_err = err;
++    }
++
++    if (!restore_err && client->irq_registered) {
++        err = Nanosic_i2c_request_status_locked(client);
++        if (err != I2C_DATA_LENGTH_WRITE) {
++            dbgprint(ERROR_LEVEL, "recovery status query failed: %d\n", err);
++            result = err < 0 ? err : -EIO;
++        }
++    }
++
++    if (restore_err) {
++        if (client->irq_registered) {
++            free_irq(client->irqno, client);
++            client->irq_registered = false;
++        }
++        nanosic_gpio_irq_release_locked();
++        g_nanosic_hw_ready = false;
++        if (nanosic_gpio_safe_levels_locked())
++            dbgprint(ERROR_LEVEL,"failed to put GPIOs in safe state\n");
++    }
++
++    g_nanosic_hw_recovering = false;
++    if (restore_err)
++        result = restore_err;
++    mutex_unlock(&g_nanosic_hw_lock);
++    mutex_unlock(&g_nanosic_lifecycle_lock);
++    return result;
++
++out_unlock_state:
++    mutex_unlock(&g_nanosic_hw_lock);
++    mutex_unlock(&g_nanosic_lifecycle_lock);
++    return result;
++}
++
++/** ************************************************************************//**
++ *  @func Nanosic_GPIO_sleep
++ *
++ *  @brief switch to sleep mode , low level valid 低电平有效
++ *  bool sleep : 0 -> 进入睡眠模式
++ *               1 -> 退出睡眠模式
++ ** */
++int Nanosic_GPIO_sleep_locked(bool awake)
++{
++    int err;
++
++    lockdep_assert_held(&g_nanosic_hw_lock);
++
++    if (!nanosic_gpio_available_locked())
++        return g_nanosic_hw_suspended ? -EHOSTDOWN : -ENODEV;
++    if (!gpio_sleep_desc)
++        return -ENODEV;
++    if (sleep_pin_status == awake)
++        return 0;
++
++    err = gpiod_direction_output_raw(gpio_sleep_desc, awake);
++    if (err)
++        return err;
++
++    sleep_pin_status = awake;
++    dbgprint(INFO_LEVEL,"set gpio sleep pin %d\n",awake);
++    return 0;
++}
++
++int Nanosic_GPIO_sleep(bool awake)
++{
++    int err;
++
++    mutex_lock(&g_nanosic_hw_lock);
++    err = Nanosic_GPIO_sleep_locked(awake);
++    mutex_unlock(&g_nanosic_hw_lock);
++
++    return err;
++}
++
++int
++Nanosic_GPIO_irqget(void)
++{
++    return READ_ONCE(gpio_irq_pin);
++}
++
++int Nanosic_GPIO_irq_level_locked(void)
++{
++    lockdep_assert_held(&g_nanosic_hw_lock);
++
++    if (!nanosic_gpio_available_locked())
++        return g_nanosic_hw_suspended ? -EHOSTDOWN : -ENODEV;
++    if (!gpio_irq_desc)
++        return -ENODEV;
++
++    return gpiod_get_raw_value(gpio_irq_desc);
++}
++
++int Nanosic_GPIO_reset_locked(void)
++{
++    int err;
++
++    lockdep_assert_held(&g_nanosic_hw_lock);
++
++    if (!nanosic_gpio_available_locked())
++        return g_nanosic_hw_suspended ? -EHOSTDOWN : -ENODEV;
++    if (!gpio_reset_desc)
++        return -ENODEV;
++
++    err = gpiod_direction_output_raw(gpio_reset_desc, 0);
++    if (err)
++        return err;
++    mdelay(100);
++
++    err = gpiod_direction_output_raw(gpio_reset_desc, 1);
++    if (err) {
++        g_nanosic_hw_ready = false;
++        return err;
++    }
++
++    mdelay(500);
++    dbgprint(ALERT_LEVEL,"reset wn8030\n");
++    return 0;
++}
++
++int Nanosic_GPIO_reset(void)
++{
++    int err;
++
++    mutex_lock(&g_nanosic_hw_lock);
++    err = Nanosic_GPIO_reset_locked();
++    mutex_unlock(&g_nanosic_hw_lock);
++
++    return err;
++}
++
++/** ************************************************************************//**
++ *  @func Nanosic_GPIO_test
++ *
++ *  @brief set gpio pin level
++ *
++ ** */
++int Nanosic_GPIO_set(unsigned int gpio_offset, bool gpio_level)
++{
++    struct gpio_desc *desc;
++    int gpio_pin;
++    int err;
++
++    if (gpio_offset > NANOSIC_GPIO_OFFSET_MAX)
++        return -ERANGE;
++
++    gpio_pin = NANOSIC_GPIO_BASE + gpio_offset;
++    if (!gpio_is_valid(gpio_pin))
++        return -EINVAL;
++
++    desc = gpio_to_desc(gpio_pin);
++    if (!desc)
++        return -ENODEV;
++
++    mutex_lock(&g_nanosic_hw_lock);
++    if (!nanosic_gpio_available_locked()) {
++        err = g_nanosic_hw_suspended ? -EHOSTDOWN : -ENODEV;
++        goto out_unlock;
++    }
++
++    err = gpiod_direction_output_raw(desc, gpio_level);
++    if (!err)
++        dbgprint(DEBUG_LEVEL,"set gpio pin %d level %d\n",gpio_pin,
++                 gpio_level);
++
++out_unlock:
++    mutex_unlock(&g_nanosic_hw_lock);
++    return err;
++}
++
++/** ************************************************************************//**
++ *  @func Nanosic_RequestGensor_notify
++ *
++ *  @brief request fw get gsensor
++ *
++ ** */
++int
++Nanosic_RequestGensor_notify(void)
++{
++    int err;
++    unsigned char requestgensor_data[66] = {0x32,0x00,0x4E,0x31,FIELD_HOST,FIELD_176X,0x52,0x00,0x89};
++
++    err = Nanosic_i2c_write(gI2c_client,requestgensor_data,sizeof(requestgensor_data));
++
++    dbgprint(INFO_LEVEL,"Nanosic_RequestGensor_notify, err:%d report 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x\n",
++        err,requestgensor_data[0],requestgensor_data[1],requestgensor_data[2],requestgensor_data[3],requestgensor_data[4],requestgensor_data[5],requestgensor_data[6],requestgensor_data[7],requestgensor_data[8],requestgensor_data[9],requestgensor_data[10]);
++
++    return err;
++}
++
++
++/** ************************************************************************//**
++ *  @func Nanosic_Hall_notify
++ *
++ ** */
++int
++Nanosic_Hall_notify(int hall_n_pin, int hall_s_pin)
++{
++    unsigned char hall_data[I2C_DATA_LENGTH_WRITE] = {0};
++    int hall_n;
++    int hall_s;
++    int ret;
++
++    if (hall_n_pin < 0 || hall_s_pin < 0) {
++        dbgprint(ERROR_LEVEL,"hall_n:%d hall_s:%d\n", hall_n_pin, hall_s_pin);
++        return -ENODEV;
++    }
++
++    hall_n = gpiod_get_raw_value(gpio_to_desc(hall_n_pin));
++    hall_s = gpiod_get_raw_value(gpio_to_desc(hall_s_pin));
++    if (hall_n < 0 || hall_s < 0) {
++        dbgprint(ERROR_LEVEL,"failed to read hall GPIOs: %d %d\n", hall_n, hall_s);
++        return -ENODEV;
++    }
++
++    hall_data[0] = 0x24;
++    hall_data[1] = 0x20;
++    hall_data[2] = 0x80;
++    hall_data[3] = 0x80;
++    hall_data[4] = 0xE1;
++    hall_data[5] = 0x01;
++    if (hall_n == 0 && hall_s == 1)
++        hall_data[6] = 0x01;
++    else if (hall_n == 1 && hall_s == 0)
++        hall_data[6] = 0x10;
++    else if (hall_n == 1 && hall_s == 1)
++        hall_data[6] = 0x11;
++
++    dbgprint(ERROR_LEVEL,"hall_n:%d hall_s:%d state:0x%02x\n",
++             hall_n, hall_s, hall_data[6]);
++
++    ret = Nanosic_chardev_client_write((char *)hall_data, sizeof(hall_data));
++    dbgprint(ERROR_LEVEL,
++             "Hall notify, err:%d report 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x\n",
++             ret, hall_data[0], hall_data[1], hall_data[2], hall_data[3],
++             hall_data[4], hall_data[5], hall_data[6]);
++
++    return ret;
++}
++
++
++/** ************************************************************************//**
++ *  @func Nanosic_GPIO_irq_release
++ *
++ *  @brief release the status wake IRQ before freeing shared I2C state
++ *
++ ** */
++void
++Nanosic_GPIO_irq_release(void)
++{
++    mutex_lock(&g_nanosic_hw_lock);
++    nanosic_gpio_irq_release_locked();
++    mutex_unlock(&g_nanosic_hw_lock);
++}
++
++bool Nanosic_GPIO_irq_registered_locked(void)
++{
++    lockdep_assert_held(&g_nanosic_hw_lock);
++
++    return wakeup_irq_registered;
++}
++
++/** ************************************************************************//**
++ *  @func Nanosic_GPIO_release
++ *
++ *  @brief gpio free
++ *
++ ** */
++void
++Nanosic_GPIO_release(void)
++{
++    mutex_lock(&g_nanosic_hw_lock);
++    if (!registered)
++        goto out_unlock;
++
++    g_nanosic_hw_ready = false;
++    g_nanosic_hw_recovering = false;
++    g_nanosic_hw_suspended = false;
++    WRITE_ONCE(g_panel_status, false);
++
++    nanosic_gpio_irq_release_locked();
++    if (nanosic_gpio_safe_levels_locked())
++        dbgprint(ERROR_LEVEL,"failed to put GPIOs in safe state\n");
++
++    gpio_free(gpio_irq_pin);
++    gpio_free(gpio_sleep_pin);
++    gpio_free(gpio_status_pin);
++    gpio_free(gpio_reset_pin);
++    gpio_free(gpio_vdd_pin);
++
++    registered = false;
++    gpio_reset_desc = NULL;
++    gpio_status_desc = NULL;
++    gpio_vdd_desc = NULL;
++    gpio_irq_desc = NULL;
++    gpio_sleep_desc = NULL;
++    gpio_reset_pin = -1;
++    gpio_status_pin = -1;
++    gpio_vdd_pin = -1;
++    gpio_irq_pin = -1;
++    gpio_sleep_pin = -1;
++    g_wakeup_irqno = -1;
++    sleep_pin_status = -1;
++
++out_unlock:
++    mutex_unlock(&g_nanosic_hw_lock);
++}
+diff --git a/drivers/input/keyboard/nanosic_driver/nano_i2c.c b/drivers/input/keyboard/nanosic_driver/nano_i2c.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..6926802673a7eb65a3bf2c34f217db9daf070883
+--- /dev/null
++++ b/drivers/input/keyboard/nanosic_driver/nano_i2c.c
+@@ -0,0 +1,756 @@
++﻿/** ***************************************************************************
++ * @file nano_i2c.c
++ *
++ * @brief nanosic i2c client
++ *
++ * <em>Copyright (C) 2010, Nanosic, Inc.  All rights reserved.</em>
++ * Author : Bin.yuan bin.yuan@nanosic.com
++ * */
++
++/*
++ * This software is licensed under the terms of the GNU General Public
++ * License version 2, as published by the Free Software Foundation, and
++ * may be copied, distributed, and modified under those terms.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ */
++
++#include <linux/module.h>
++#include <linux/i2c.h>
++#include <linux/interrupt.h>
++#include <linux/gpio.h>
++#include <linux/gpio/consumer.h>
++#include <linux/mutex.h>
++//#include <linux/sys_config.h>
++
++#include "nano_macro.h"
++//static bool first = true;
++/*i2c slave address用单字节表示*/
++static const unsigned int const_iaddr_bytes = 1;
++/* I2C internal address max length */
++#define INT_ADDR_MAX_BYTES   4
++
++/*store 803`s version code*/
++char gVers803x[21]={0};
++
++/*store 176`s version code*/
++char gVers176x[21]={0};
++
++short gHallStatus = 0;
++/* The immediate and delayed IRQ workers must parse reports in read order. */
++static DEFINE_MUTEX(g_nanosic_report_lock);
++
++static bool nanosic_vendor_checksum_valid(const char *packet, size_t packet_len)
++{
++    const unsigned char *bytes = (const unsigned char *)packet;
++    size_t checksum_index;
++    unsigned char checksum = 0;
++    size_t i;
++
++    if (packet_len < 7)
++        return false;
++
++    checksum_index = 6 + bytes[5];
++    if (checksum_index >= packet_len)
++        return false;
++
++    for (i = 0; i < checksum_index; i++)
++        checksum += bytes[i];
++
++    return checksum == bytes[checksum_index];
++}
++/** **************************************************************************
++ * @brief
++ *
++ ** */
++static bool
++Nanosic_i2c_specified_packets_detect(char *packet, size_t packet_len)
++{
++    char *data;
++    size_t datalen;
++    char source;
++    char object;
++    char command;
++    unsigned char keyboard_status;
++    bool connected;
++    int ret;
++
++    if (!packet || packet_len < 5)
++        return false;
++
++    data = packet + 2;
++    datalen = packet_len - 2;
++    STREAM_TO_UINT8(source,data);
++    STREAM_TO_UINT8(object,data);
++    STREAM_TO_UINT8(command,data);
++
++    if(command == 0x1 && source == FIELD_803X &&
++       object == FIELD_HOST && datalen >= 25)
++    {
++        /*803->host 上传803版本号*/
++        memcpy(gVers803x, data+2, 20);
++        return true;
++    }else if(command == 0x1 && source == FIELD_176X &&
++             object == FIELD_HOST && datalen >= 6)
++    {
++        /*keypad->host 上传keypad版本号*/
++        short version;
++        data++;
++        STREAM_TO_UINT16(version,data);
++        snprintf(gVers176x,sizeof(gVers176x),"%x",version);
++        return true;
++    }else if(command == 0xA2 && source == FIELD_176X &&
++             object == FIELD_HOST && (unsigned char)packet[1] == 0x31 &&
++             packet_len >= 20 && (unsigned char)data[0] >= 13 &&
++             data[2] == 0 &&
++             nanosic_vendor_checksum_valid(packet, packet_len)) {
++        keyboard_status = (unsigned char)data[4];
++        gHallStatus = keyboard_status;
++        connected = !data[13] && (keyboard_status & 0x63) == 0x23;
++        if (connected && !Nanosic_input_enabled()) {
++            ret = Nanosic_input_register();
++            if (ret)
++                dbgprint(ERROR_LEVEL,
++                         "Could not register attached keyboard: %d\n", ret);
++        } else if (!connected && Nanosic_input_enabled()) {
++            Nanosic_input_release();
++        }
++    }
++
++    return false;
++}
++
++/** **************************************************************************
++ * @brief 驱动probe时的read接口
++ *
++ ** */
++static int
++Nanosic_i2c_read_boot(struct i2c_client* client ,void *buf, size_t len)
++{
++    unsigned char addr[INT_ADDR_MAX_BYTES];
++    struct i2c_msg msg[2];
++    int ret;
++
++    if (IS_ERR_OR_NULL(client) || !client->adapter || !buf || !len ||
++        len > U16_MAX) {
++        dbgprint(ERROR_LEVEL,"invalid boot i2c read arguments\n");
++        return -EINVAL;
++    }
++
++    addr[0] = client->addr;
++    /*
++     * Send out the register address...
++     */
++    msg[0].len   = const_iaddr_bytes;
++    msg[0].addr  = client->addr;
++    msg[0].flags = 0;
++    msg[0].buf   = addr;
++	/*
++	 * ...then read back the result.
++	 */
++    msg[1].addr  = client->addr;
++    msg[1].flags = I2C_M_RD;
++    msg[1].len   = len;
++    msg[1].buf   = buf;
++
++    ret = i2c_transfer(client->adapter, msg, 2);
++    if (ret != 2) {
++        dbgprint(ERROR_LEVEL,"boot i2c read transfer error: %d\n",ret);
++        return ret < 0 ? ret : -EIO;
++    }
++
++    return (int)len;
++}
++
++/** **************************************************************************
++ * @brief   驱动probe时的write接口
++ *
++ ** */
++static int
++Nanosic_i2c_write_boot(struct i2c_client* client, void *buf, size_t len)
++{
++    struct i2c_msg msg;
++    unsigned char tmp_buf[128]={0};
++    int ret;
++
++    if (IS_ERR_OR_NULL(client) || !client->adapter || !buf || !len ||
++        len > sizeof(tmp_buf) - const_iaddr_bytes) {
++        dbgprint(ERROR_LEVEL,"invalid boot i2c write arguments\n");
++        return -EINVAL;
++    }
++
++    tmp_buf[0] = client->addr;
++    memcpy(tmp_buf + const_iaddr_bytes , buf, len);
++
++    msg.addr = client->addr;
++    msg.flags = 0;
++    msg.len = len + const_iaddr_bytes;
++    msg.buf = tmp_buf;
++
++    ret = i2c_transfer(client->adapter, &msg, 1);
++    if (ret != 1) {
++        dbgprint(ERROR_LEVEL,"boot i2c write transfer error: %d\n",ret);
++        return ret < 0 ? ret : -EIO;
++    }
++
++    return (int)len;
++}
++
++/** **************************************************************************
++ * @brief
++ *
++ ** */
++int Nanosic_i2c_read_locked(struct nano_i2c_client *i2c_client, void *buf,
++                            size_t len)
++{
++    struct i2c_adapter *adap;
++    unsigned char addr[INT_ADDR_MAX_BYTES];
++    struct i2c_msg msg[2];
++    int ret;
++    int result;
++
++    lockdep_assert_held(&g_nanosic_hw_lock);
++
++    if(IS_ERR_OR_NULL(i2c_client) || !buf || !len || len > U16_MAX){
++        dbgprint(ERROR_LEVEL,"invalid i2c read arguments\n");
++        return -EINVAL;
++    }
++
++    addr[0] = i2c_client->i2c_slave_addr;
++
++    adap = i2c_get_adapter(i2c_client->i2c_bus_id);
++    if (!adap) {
++        dbgprint(ERROR_LEVEL,"i2c adapter is NULL\n");
++        return -ENODEV;
++    }
++    /*
++     * Send out the register address...
++     */
++    msg[0].len   = const_iaddr_bytes;
++    msg[0].addr  = i2c_client->i2c_slave_addr;
++    msg[0].flags = 0;
++    msg[0].buf   = addr;
++    /*
++     * ...then read back the result.
++     */
++    msg[1].addr  = i2c_client->i2c_slave_addr;
++    msg[1].flags = I2C_M_RD;
++    msg[1].len   = len;
++    msg[1].buf   = buf;
++
++    ret = i2c_transfer(adap, msg, 2);
++    if (ret == 2)
++        result = (int)len;
++    else {
++        dbgprint(ERROR_LEVEL,"i2c_transfer read error: %d\n", ret);
++        result = ret < 0 ? ret : -EIO;
++    }
++
++    i2c_put_adapter(adap);
++
++    return result;
++}
++
++int Nanosic_i2c_read(struct nano_i2c_client *i2c_client, void *buf,
++                     size_t len)
++{
++    int result;
++
++    if (IS_ERR_OR_NULL(i2c_client) || !buf || !len || len > U16_MAX)
++        return -EINVAL;
++
++    mutex_lock(&g_nanosic_hw_lock);
++    if (!g_nanosic_hw_ready || i2c_client != gI2c_client)
++        result = -ENODEV;
++    else if (g_nanosic_hw_recovering)
++        result = -EBUSY;
++    else if (g_nanosic_hw_suspended) {
++        i2c_client->read_pending = true;
++        result = -EHOSTDOWN;
++    }
++    else {
++        i2c_client->read_pending = false;
++        result = Nanosic_PM_try_wakeup_locked();
++        if (!result)
++            result = Nanosic_i2c_read_locked(i2c_client, buf, len);
++    }
++    mutex_unlock(&g_nanosic_hw_lock);
++
++    return result;
++}
++
++/** **************************************************************************
++ * @brief
++ *   write data to 8030x
++ ** */
++int Nanosic_i2c_write_locked(struct nano_i2c_client *i2c_client, void *buf,
++                             size_t len)
++{
++    struct i2c_msg msg;
++    struct i2c_adapter *adap;
++    unsigned char tmp_buf[128]={0};
++    int ret;
++    int result;
++
++    lockdep_assert_held(&g_nanosic_hw_lock);
++
++    if(IS_ERR_OR_NULL(i2c_client) || !buf || !len ||
++       len > sizeof(tmp_buf) - const_iaddr_bytes){
++        dbgprint(ERROR_LEVEL,"invalid i2c write arguments\n");
++        return -EINVAL;
++    }
++
++    adap = i2c_get_adapter(i2c_client->i2c_bus_id);
++    if (!adap) {
++        dbgprint(ERROR_LEVEL,"i2c adapter is NULL\n");
++        return -ENODEV;
++    }
++
++    tmp_buf[0] = i2c_client->i2c_slave_addr;
++    memcpy(tmp_buf + const_iaddr_bytes , buf, len);
++
++    msg.addr = i2c_client->i2c_slave_addr;
++    msg.flags = 0;
++    msg.len = len + const_iaddr_bytes;
++    msg.buf = tmp_buf;
++
++    ret = i2c_transfer(adap, &msg, 1);
++    if (ret == 1)
++        result = (int)len;
++    else {
++        dbgprint(ERROR_LEVEL,"i2c_transfer write error: %d\n", ret);
++        result = ret < 0 ? ret : -EIO;
++    }
++
++    i2c_put_adapter(adap);
++
++    return result;
++}
++
++int Nanosic_i2c_write(struct nano_i2c_client *i2c_client, void *buf,
++                      size_t len)
++{
++    int result;
++
++    if (IS_ERR_OR_NULL(i2c_client) || !buf || !len ||
++        len > 128 - const_iaddr_bytes)
++        return -EINVAL;
++
++    mutex_lock(&g_nanosic_hw_lock);
++    if (!g_nanosic_hw_ready || i2c_client != gI2c_client)
++        result = -ENODEV;
++    else if (g_nanosic_hw_recovering)
++        result = -EBUSY;
++    else if (g_nanosic_hw_suspended)
++        result = -EHOSTDOWN;
++    else {
++        result = Nanosic_PM_try_wakeup_locked();
++        if (!result)
++            result = Nanosic_i2c_write_locked(i2c_client, buf, len);
++    }
++    mutex_unlock(&g_nanosic_hw_lock);
++
++    return result;
++}
++
++static int nanosic_i2c_request_status(struct nano_i2c_client *i2c_client,
++                                     bool hw_locked)
++{
++    char status_query[I2C_DATA_LENGTH_WRITE] = {
++        0x32, 0x00, 0x4e, 0x31, FIELD_HOST, FIELD_176X,
++        0xa1, 0x01, 0x01, 0xda,
++    };
++
++    if (hw_locked)
++        return Nanosic_i2c_write_locked(i2c_client, status_query,
++                                       sizeof(status_query));
++
++    return Nanosic_i2c_write(i2c_client, status_query, sizeof(status_query));
++}
++
++int Nanosic_i2c_request_status(struct nano_i2c_client *i2c_client)
++{
++    return nanosic_i2c_request_status(i2c_client, false);
++}
++
++int Nanosic_i2c_request_status_locked(struct nano_i2c_client *i2c_client)
++{
++    lockdep_assert_held(&g_nanosic_hw_lock);
++    return nanosic_i2c_request_status(i2c_client, true);
++}
++
++/** **************************************************************************
++ * @brief   i2c上传数据的解析 , 数据格式参见 <IIC总线协议>文挡
++ *
++ ** */
++
++int
++Nanosic_i2c_parse(char* data, size_t datalen)
++{
++    char* p = data;
++    size_t left;
++    unsigned char  first_byte;  /*fixed data 0x57 or 0xD7*/
++    unsigned char  third_byte;  /*fixed data 0x39 , 0x4A , 0x5B , 0x6C*/
++    unsigned char  fourth_byte; /*fixed data 0x2: mouse  0x5: keyboard 0x19: touch*/
++
++    if (!data || datalen < 3) {
++        dbgprint(ERROR_LEVEL , "invalid data length\n");
++        return -EINVAL;
++    }
++
++    left = datalen;
++
++//    atomic_inc(&i2c_received);
++
++    STREAM_TO_UINT8(first_byte,p);
++    left--;
++    if(first_byte != 0x57 && first_byte != 0xD7){
++        dbgprint(DEBUG_LEVEL , "first_byte error\n");
++        return -1;
++    }
++
++    p++;
++    left--;
++
++    STREAM_TO_UINT8(third_byte,p);
++    left--;
++
++    if(third_byte == 0){ /*null packet*/
++        //dbgprint(DEBUG_LEVEL , "third_byte is null\n");
++        return -1;
++    }
++
++    if(third_byte != 0x39 && third_byte != 0x4A && third_byte != 0x5B && third_byte != 0x6C){
++        /*no packets include*/
++        dbgprint(DEBUG_LEVEL , "third_byte error\n");
++        return -1;
++    }
++
++    rawdata_show("_rawdata_",data,datalen);
++
++    while(left > 0)
++    {
++        if (left < 3)
++            return -EPROTO;
++
++        fourth_byte = p[0];
++
++        switch(fourth_byte)
++        {
++            case 0x5:
++                if (left < 9)
++                    return -EPROTO;
++                /*05 00 00 52 00 00 00 00 00 上*/
++                /*05 00 00 51 00 00 00 00 00 下*/
++                if(g_panel_status){
++                    Nanosic_cache_put();
++                    Nanosic_input_write(EM_PACKET_KEYBOARD,p,9);
++                    p += 9;
++                    left -= 9;
++                }else{
++                    Nanosic_cache_insert(EM_PACKET_KEYBOARD,p,9);
++                    p += 9;
++                    left -= 9;
++                }
++                break;
++            case 0x6:
++                if (left < 5)
++                    return -EPROTO;
++                if(g_panel_status){
++                    Nanosic_cache_put();
++                    Nanosic_input_write(EM_PACKET_CONSUMER,p,5);
++                    p += 5;
++                    left -= 5;
++                }else{
++                    Nanosic_cache_insert(EM_PACKET_CONSUMER,p,5);
++                    p += 5;
++                    left -= 5;
++                }
++                break;
++            case 0x2:
++                if (left < 8)
++                    return -EPROTO;
++                Nanosic_input_write(EM_PACKET_MOUSE,p,8);
++                p += 8;
++                left -= 8;
++                break;
++            case 0x19:
++                if (left < 21)
++                    return -EPROTO;
++                Nanosic_input_write(EM_PACKET_TOUCH,p,21);
++                p += 21;
++                left -= 21;
++                break;
++            case 0x22:
++                if (left < 16)
++                    return -EPROTO;
++                Nanosic_i2c_specified_packets_detect(p, 16);
++                Nanosic_chardev_client_write(p,16);     /* upstreams data via /dev/nanodev0 to userspace*/
++                p += 16;
++                left -= 16;
++                break;
++            case 0x23:
++                if (left < 32)
++                    return -EPROTO;
++                Nanosic_i2c_specified_packets_detect(p, 32);
++                Nanosic_chardev_client_write(p,32);
++                Nanosic_input_write(EM_PACKET_VENDOR,p,32);
++                p += 32;
++                left -= 32;
++                break;
++            case 0x26:
++            case 0x24:
++            //case 0x23:
++            {
++                if (left >= 5)
++                    Nanosic_i2c_specified_packets_detect(p, left);
++                Nanosic_chardev_client_write(p,left);  /* upstreams data via /dev/nanodev0 to userspace*/
++                return 0;
++            }
++
++            default:
++                left = 0;
++                break;
++        }
++    }
++
++    return 0;
++}
++
++/** ************************************************************************//**
++ * @brief   Nanosic_i2c_read_process
++ *          工作队列下半部读取i2c数据并解析
++ ** */
++int
++Nanosic_i2c_read_handler(void* data)
++{
++    struct nano_i2c_client* i2c_client = (struct nano_i2c_client*) data;
++
++    char  buf[I2C_DATA_LENGTH_READ]={0};
++    int   datalen;
++
++    if(IS_ERR_OR_NULL(i2c_client))
++    {
++        dbgprint(ALERT_LEVEL,"Nanosic_i2c_read_handler, null\n");
++        return -1;
++    }
++
++    mutex_lock(&g_nanosic_report_lock);
++    datalen = Nanosic_i2c_read(i2c_client,buf,sizeof(buf));
++    if(datalen > 0){
++        Nanosic_i2c_parse(buf,datalen);
++    }else{
++        atomic_inc(&i2c_client->i2c_error_count);
++    }
++    atomic_inc(&i2c_client->i2c_read_count);
++    mutex_unlock(&g_nanosic_report_lock);
++
++    return 0;
++}
++#ifdef I2C_GPIO_IRQNO
++/** ************************************************************************//**
++ * @brief   Nanosic_i2c_irq
++ *          I2C GPIO 中断处理程序
++ ** */
++irqreturn_t
++Nanosic_i2c_irq(int irq, void *dev_id)
++{
++    struct nano_i2c_client* i2c_client = (struct nano_i2c_client*)dev_id;
++
++    if(IS_ERR_OR_NULL(i2c_client)){
++        dbgprint(ERROR_LEVEL,"i2c_client is NULL\n");
++        return IRQ_HANDLED;
++    }
++
++    Nanosic_workQueue_schedule(i2c_client->worker);
++
++    return IRQ_HANDLED;
++}
++#endif
++
++int
++Nanosic_i2c_read_version(struct i2c_client *client)
++{
++    char rsp[I2C_DATA_LENGTH_READ]={0};
++    char cmd[I2C_DATA_LENGTH_WRITE]={0x32,0x00,0x4F,0x30,0x80,0x18,0x01,0x00,0x18};
++    u8  retry = 0;
++    int ret = -1;
++
++    while(retry++ < 30)
++    {
++        ret = Nanosic_i2c_write_boot(client,cmd,sizeof(cmd));
++        if(ret != (int)sizeof(cmd)){
++            dbgprint(ALERT_LEVEL,"i2c write cmd failed time %d\n",retry);
++            msleep(100);
++            continue;
++        }
++        dbgprint(ALERT_LEVEL,"i2c write OK %d\n",ret);
++        msleep(2);
++        ret = Nanosic_i2c_read_boot(client,rsp,sizeof(rsp));
++        dbgprint(ALERT_LEVEL,"i2c read %d\n",ret);
++        if(ret == (int)sizeof(rsp)){
++            rawdata_show("recv vers",rsp,sizeof(rsp));
++            break;
++        }
++        msleep(2);
++    }
++
++    return ret == (int)sizeof(rsp) ? 0 : (ret < 0 ? ret : -EIO);
++}
++
++int
++Nanosic_i2c_detect(struct i2c_client *client, struct i2c_board_info *info)
++{
++    struct i2c_adapter *adapter = client->adapter;
++    int  ret = -1;
++
++    if (!i2c_check_functionality(adapter, I2C_FUNC_I2C)){
++        dbgprint(ALERT_LEVEL,"======return=====\n");
++        return -ENODEV;
++    }
++
++    dbgprint(ALERT_LEVEL,"%s: addr = %x\n", __func__, client->addr);
++
++    ret = Nanosic_i2c_read_version(client);
++    if (ret)
++        return ret;
++
++    strscpy(info->type, "nanosic,803", I2C_NAME_SIZE);
++    return 0;
++}
++
++/** ************************************************************************//**
++ *  @func Nanosic_i2c_register
++ *
++ *  @brief 注册gpio下降沿中断 , 当有中断触发时去获取i2c数据
++ *
++ ** */
++struct nano_i2c_client*
++Nanosic_i2c_register(int irqno,u32 irq_flags,int i2c_bus_id, int i2c_slave_addr)
++{
++    struct gpio_desc *irq_desc;
++    int ret;
++    struct nano_i2c_client* i2c_client = kzalloc(sizeof(struct nano_i2c_client),GFP_KERNEL);
++    if (!i2c_client) {
++        dbgprint(ERROR_LEVEL,"Could not alloc memory\n");
++        return ERR_PTR(-ENOMEM);
++    }
++
++    if (i2c_bus_id < 0 || i2c_slave_addr < 0 || i2c_slave_addr > 0x7f ||
++        !gpio_is_valid(irqno)) {
++        dbgprint(ERROR_LEVEL,"Invalid argments\n");
++        ret = -EINVAL;
++        goto _err1;
++    }
++
++    irq_desc = gpio_to_desc(irqno);
++    if (!irq_desc) {
++        ret = -ENODEV;
++        goto _err1;
++    }
++
++    dbgprint(DEBUG_LEVEL,"new i2c %p\n",i2c_client);
++
++    atomic_set(&i2c_client->i2c_read_count, 0);
++    atomic_set(&i2c_client->i2c_error_count, 0);
++    i2c_client->i2c_bus_id     = i2c_bus_id;
++    i2c_client->i2c_slave_addr = i2c_slave_addr;
++    i2c_client->irqno = gpiod_to_irq(irq_desc);
++    if (i2c_client->irqno < 0) {
++        ret = i2c_client->irqno;
++        goto _err1;
++    }
++    i2c_client->irqflags = irq_flags;
++    i2c_client->func = Nanosic_i2c_read_handler;
++    /*initialize wakeup_irq spinlock*/
++    spin_lock_init(&i2c_client->input_report_lock);
++    i2c_client->input_dev = input_allocate_device();
++    if (!i2c_client->input_dev) {
++        dbgprint(ERROR_LEVEL, "No such input device defined! \n");
++        ret = -ENOMEM;
++        goto _err1;
++    }
++
++    __set_bit(EV_SYN, i2c_client->input_dev->evbit);
++    __set_bit(EV_KEY, i2c_client->input_dev->evbit);
++    i2c_client->input_dev->name = "xiaomi keyboard WakeUp";
++    i2c_client->input_dev->id.product = 0x94;
++    i2c_client->input_dev->id.vendor = 0x0827;
++
++    input_set_capability(i2c_client->input_dev, EV_KEY, KEY_WAKEUP);
++    ret = input_register_device(i2c_client->input_dev);
++    if (ret) {
++        dbgprint(ERROR_LEVEL, "No such input device\n");
++        goto _err_input_free;
++    }
++
++    /*initialize workqueue*/
++    i2c_client->worker = Nanosic_workQueue_register(i2c_client);
++    if(IS_ERR_OR_NULL(i2c_client->worker)){
++        dbgprint(ERROR_LEVEL,"Could not register workqueue\n");
++        ret = -ENOMEM;
++        goto _err_input_unregister;
++    }
++
++    dbgprint(DEBUG_LEVEL,"new worker %p\n",i2c_client->worker);
++
++#ifdef I2C_GPIO_IRQNO
++    dbgprint(INFO_LEVEL,"irq-gpio:%d irq-no:%d irq_flags:%d \n",irqno,i2c_client->irqno,irq_flags);
++    ret = request_threaded_irq(i2c_client->irqno, NULL, Nanosic_i2c_irq,
++                               irq_flags, "8030_io_irq", i2c_client);
++    if (ret) {
++        dbgprint(ERROR_LEVEL,"Could not register for %s interrupt, irq = %d, ret = %d\n","8030_io_irq", i2c_client->irqno, ret);
++        goto _err_worker;
++    }
++    i2c_client->irq_registered = true;
++#endif
++    return i2c_client;
++
++#ifdef I2C_GPIO_IRQNO
++_err_worker:
++    Nanosic_workQueue_release(i2c_client->worker);
++#endif
++_err_input_unregister:
++    input_unregister_device(i2c_client->input_dev);
++    i2c_client->input_dev = NULL;
++    goto _err1;
++_err_input_free:
++    input_free_device(i2c_client->input_dev);
++    i2c_client->input_dev = NULL;
++_err1:
++    kfree(i2c_client);
++
++    return ERR_PTR(ret);
++}
++
++/** ************************************************************************//**
++ *  @func Nanosic_i2c_release
++ *
++ *  @brief
++ *
++ ** */
++void
++Nanosic_i2c_release(struct nano_i2c_client* i2c_client)
++{
++    if(IS_ERR_OR_NULL(i2c_client))
++        return;
++
++#ifdef I2C_GPIO_IRQNO
++    mutex_lock(&g_nanosic_hw_lock);
++    if(i2c_client->irq_registered) {
++        free_irq(i2c_client->irqno , i2c_client);
++        i2c_client->irq_registered = false;
++    }
++    mutex_unlock(&g_nanosic_hw_lock);
++#endif
++    Nanosic_workQueue_release(i2c_client->worker);
++    if (i2c_client->input_dev) {
++        input_unregister_device(i2c_client->input_dev);
++        i2c_client->input_dev = NULL;
++    }
++    kfree(i2c_client);
++}
+diff --git a/drivers/input/keyboard/nanosic_driver/nano_input.c b/drivers/input/keyboard/nanosic_driver/nano_input.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..fcd32b3fc02b491669c309bd6e1a120fcb7a6230
+--- /dev/null
++++ b/drivers/input/keyboard/nanosic_driver/nano_input.c
+@@ -0,0 +1,432 @@
++﻿/** ***************************************************************************
++ * @file nano_input.c
++ *
++ * @brief implent nanosic virtual input driver such as keyboard , mouse and touch
++ *
++ * <em>Copyright (C) 2010, Nanosic, Inc.  All rights reserved.</em>
++ * Author : Bin.yuan bin.yuan@nanosic.com
++ * */
++
++/*
++ * This software is licensed under the terms of the GNU General Public
++ * License version 2, as published by the Free Software Foundation, and
++ * may be copied, distributed, and modified under those terms.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ */
++
++#include <linux/module.h>
++#include <linux/input.h>
++#include <linux/hid.h>
++#include <linux/mutex.h>
++#include <linux/rcupdate.h>
++
++#include "nano_macro.h"
++#include "nano_input.h"
++
++struct nanosic_input_devices {
++	struct hid_device *consumer;
++	struct hid_device *keyboard;
++	struct hid_device *touch;
++	struct hid_device *mouse;
++};
++
++static DEFINE_MUTEX(gInputDevicesLock);
++static struct nanosic_input_devices __rcu *gInputDevices;
++
++/*定义虚拟化的键盘,鼠标,触摸设备*/
++static struct nano_input_create_dev gConsumerDevice =
++{
++    .name = "Xiaomi Consumer",
++    .rd_data = HID_ConsumerReportDescriptor,
++    .rd_size = sizeof(HID_ConsumerReportDescriptor),
++    .vendor  = 0x15D9,
++    .product = 0xA4,
++    .bus     = BUS_VIRTUAL,
++};
++
++static struct nano_input_create_dev gKeyboardDevice =
++{
++    .name = "Xiaomi Keyboard",
++    .rd_data = HID_KeyboardReportDescriptor,
++    .rd_size = sizeof(HID_KeyboardReportDescriptor),
++    .vendor  = 0x15D9,
++    .product = 0xA3,
++    .bus     = BUS_VIRTUAL,
++};
++/*鼠标通道*/
++static struct nano_input_create_dev gMouseDevice =
++{
++    .name = "Xiaomi Mouse",
++    .rd_data = HID_MouseReportDescriptor,
++    .rd_size = sizeof(HID_MouseReportDescriptor),
++    .vendor  = 0x15D9,
++    .product = 0xA2,
++    .bus     = BUS_VIRTUAL,
++};
++/*触摸通道*/
++static struct nano_input_create_dev gTouchDevice =
++{
++    .name = "Xiaomi Touch",
++    .rd_data = HID_TouchReportDescriptor,
++    .rd_size = sizeof(HID_TouchReportDescriptor),
++    .vendor  = 0x15D9,
++    .product = 0xA1,
++    .bus     = BUS_VIRTUAL,
++};
++
++/** **************************************************************************
++ * @brief Nanosic_input_write
++ *        data inject to input layer , 键盘,鼠标,多指数据的注入
++ ** */
++int
++Nanosic_input_write(EM_PacketType type ,void *buf, size_t len)
++{
++	struct nanosic_input_devices *devices;
++	struct hid_device *hid = NULL;
++	int ret = 0;
++
++	if (!buf || !len)
++		return -EINVAL;
++
++	/*
++	 * Reports can arrive from both workqueue and timer contexts.  Keep the
++	 * published device set alive with RCU while allowing disabled reports to
++	 * be dropped without taking a sleeping lock.
++	 */
++	rcu_read_lock();
++	devices = rcu_dereference(gInputDevices);
++	if (!devices)
++		goto out;
++
++	switch(type)
++	{
++		case EM_PACKET_KEYBOARD:
++			hid = devices->keyboard;
++			break;
++
++		case EM_PACKET_CONSUMER:
++			hid = devices->consumer;
++			break;
++
++		case EM_PACKET_MOUSE:
++			hid = devices->mouse;
++			break;
++
++		case EM_PACKET_TOUCH:
++			hid = devices->touch;
++			break;
++
++		default:
++			break;
++	}
++
++	if (hid) {
++		ret = hid_input_report(hid, HID_INPUT_REPORT, buf,
++				       min_t(size_t, len, 100), 0);
++		if (ret)
++			dbgprint(ERROR_LEVEL,
++				 "Nanosic_input_write: report type %d err: %d\n",
++				 type, ret);
++	}
++
++out:
++	rcu_read_unlock();
++	return ret;
++}
++
++/** ************************************************************************//**
++ *  @func Nanosic_input_hid_start
++ *
++ *  @brief
++ *
++ ** */
++static int
++Nanosic_input_hid_start(struct hid_device *hid)
++{
++    dbgprint(DEBUG_LEVEL,"**** Nanosic_input_hid_start ****\n");
++    return 0;
++}
++
++/** ************************************************************************//**
++ *  @func Nanosic_input_hid_stop
++ *
++ *  @brief
++ *
++ ** */
++static void
++Nanosic_input_hid_stop(struct hid_device *hid)
++{
++    hid->claimed = 0;
++    //dbgprint(DEBUG_LEVEL,"**** Nanosic_input_hid_stop ****\n");
++}
++
++/** ************************************************************************//**
++ *  @func Nanosic_input_hid_open
++ *
++ *  @brief
++ *
++ ** */
++static int
++Nanosic_input_hid_open(struct hid_device *hid)
++{
++    //dbgprint(DEBUG_LEVEL,"**** Nanosic_input_hid_open ****\n");
++    return 0;
++}
++
++/** ************************************************************************//**
++ *  @func Nanosic_input_hid_close
++ *
++ *  @brief
++ *
++ ** */
++static void
++Nanosic_input_hid_close(struct hid_device *hid)
++{
++    //dbgprint(DEBUG_LEVEL,"**** Nanosic_input_hid_close ****\n");
++}
++
++/** ************************************************************************//**
++ *  @func Nanosic_input_hid_parse
++ *
++ *  @brief  OK
++ *
++ ** */
++static int
++Nanosic_input_hid_parse(struct hid_device *hid)
++{
++	struct nano_input_create_dev* ev = hid->driver_data;
++    //dbgprint(DEBUG_LEVEL,"**** Nanosic_input_hid_parse ****\n");
++	return hid_parse_report(hid, ev->rd_data, ev->rd_size);
++}
++
++/** ************************************************************************//**
++ *  @func Nanosic_input_raw_request
++ *
++ *  @brief support send raw report to hidraw device
++ *
++ ** */
++static int
++Nanosic_input_raw_request (struct hid_device *hdev, unsigned char reportnum,
++                                        __u8 *buf, size_t len, unsigned char rtype,int reqtype)
++{
++    return len;
++}
++
++/** ************************************************************************//**
++ *  @func Nanosic_input_set_report
++ *
++ *  @brief support set report to i2c slave device
++ *
++ ** */
++static int
++Nanosic_input_set_report(struct hid_device *hid, __u8 *buf, size_t size)
++{
++
++    if(IS_ERR(hid)){
++        dbgprint(ERROR_LEVEL, "Invaild argment\n");
++        return -EINVAL;
++    }
++
++    if(size <= 0){
++        dbgprint(ERROR_LEVEL, "Invaild argment\n");
++        return -EINVAL;
++    }
++
++    if(IS_ERR(buf)){
++        dbgprint(ERROR_LEVEL, "Invaild argment\n");
++        return -EINVAL;
++    }
++
++    rawdata_show("would not write i2c cmd" ,buf , size);
++    return -EINVAL;
++
++    /*return Nanosic_i2c_write(gI2c_client,buf , size);*/
++}
++
++/** ************************************************************************//**
++ *  @func Nanosic_hid_ll_driver
++ *
++ *  @brief
++ *
++ ** */
++static struct hid_ll_driver Nanosic_hid_ll_driver = {
++	.start = Nanosic_input_hid_start,       /*call on probe dev*/
++	.stop  = Nanosic_input_hid_stop,        /*call on remove dev*/
++	.open  = Nanosic_input_hid_open,        /*call on input layer open*/
++	.close = Nanosic_input_hid_close,       /*call on i input layer close*/
++	.parse = Nanosic_input_hid_parse,       /*copy report map description*/
++	.raw_request = Nanosic_input_raw_request,
++	.output_report = Nanosic_input_set_report,
++};
++
++/** ************************************************************************//**
++ *  @func Nanosic_input_create
++ *
++ *  @brief
++ *
++ ** */
++static struct hid_device *
++Nanosic_input_create(struct nano_input_create_dev* ev)
++{
++	struct hid_device *hid = NULL;
++	int ret;
++
++	hid = hid_allocate_device();
++	if (IS_ERR(hid))
++		return hid;
++	if (!hid)
++		return ERR_PTR(-ENOMEM);
++
++    strncpy(hid->name, ev->name, 127);
++    hid->name[127] = 0;
++    strncpy(hid->phys, ev->phys, 63);
++    hid->phys[63] = 0;
++    strncpy(hid->uniq, ev->uniq, 63);
++    hid->uniq[63] = 0;
++
++    hid->ll_driver = &Nanosic_hid_ll_driver;
++    hid->bus = ev->bus;
++    hid->vendor = ev->vendor;
++    hid->product = ev->product;
++    hid->version = ev->version;
++    hid->country = ev->country;
++    hid->driver_data = ev;
++    hid->dev.parent = NULL;
++
++    ret = hid_add_device(hid);
++    if (ret) {
++        hid_err(hid, "Cannot register HID device\n");
++        goto err_hid;
++    }
++
++    return hid;
++
++err_hid:
++
++	hid_destroy_device(hid);
++	return ERR_PTR(ret);
++}
++
++static void
++Nanosic_input_destroy(struct nanosic_input_devices *devices)
++{
++	if (!devices)
++		return;
++
++	if (!IS_ERR_OR_NULL(devices->consumer))
++		hid_destroy_device(devices->consumer);
++	if (!IS_ERR_OR_NULL(devices->touch))
++		hid_destroy_device(devices->touch);
++	if (!IS_ERR_OR_NULL(devices->mouse))
++		hid_destroy_device(devices->mouse);
++	if (!IS_ERR_OR_NULL(devices->keyboard))
++		hid_destroy_device(devices->keyboard);
++
++	kfree(devices);
++}
++
++/** ************************************************************************//**
++ *  @func Nanosic_input_register
++ *
++ *  @brief register hid virtual device { 注册对应的input 虚拟设备 }
++ *
++ ** */
++int
++Nanosic_input_register(void)
++{
++	struct nanosic_input_devices *devices;
++	int ret = 0;
++
++	mutex_lock(&gInputDevicesLock);
++	if (rcu_access_pointer(gInputDevices))
++		goto out_unlock;
++
++	/* Discard reports from any previous input device instance. */
++	Nanosic_cache_clear();
++
++	devices = kzalloc(sizeof(*devices), GFP_KERNEL);
++	if (!devices) {
++		ret = -ENOMEM;
++		goto out_unlock;
++	}
++
++	devices->keyboard = Nanosic_input_create(&gKeyboardDevice);
++	if (IS_ERR_OR_NULL(devices->keyboard))
++		goto err_destroy;
++
++	devices->mouse = Nanosic_input_create(&gMouseDevice);
++	if (IS_ERR_OR_NULL(devices->mouse))
++		goto err_destroy;
++
++	devices->touch = Nanosic_input_create(&gTouchDevice);
++	if (IS_ERR_OR_NULL(devices->touch))
++		goto err_destroy;
++
++	devices->consumer = Nanosic_input_create(&gConsumerDevice);
++	if (IS_ERR_OR_NULL(devices->consumer))
++		goto err_destroy;
++
++	rcu_assign_pointer(gInputDevices, devices);
++	dbgprint(DEBUG_LEVEL, "input create ok\n");
++	goto out_unlock;
++
++err_destroy:
++	if (IS_ERR(devices->consumer))
++		ret = PTR_ERR(devices->consumer);
++	else if (IS_ERR(devices->touch))
++		ret = PTR_ERR(devices->touch);
++	else if (IS_ERR(devices->mouse))
++		ret = PTR_ERR(devices->mouse);
++	else if (IS_ERR(devices->keyboard))
++		ret = PTR_ERR(devices->keyboard);
++	else
++		ret = -ENODEV;
++
++	Nanosic_input_destroy(devices);
++	dbgprint(ERROR_LEVEL, "input create err: %d\n", ret);
++out_unlock:
++	mutex_unlock(&gInputDevicesLock);
++	return ret;
++}
++
++/** ************************************************************************//**
++ *  @func Nanosic_input_release
++ *
++ *  @brief
++ *
++ ** */
++int
++Nanosic_input_release(void)
++{
++	struct nanosic_input_devices *devices;
++
++	mutex_lock(&gInputDevicesLock);
++	devices = rcu_dereference_protected(gInputDevices,
++					    lockdep_is_held(&gInputDevicesLock));
++	if (!devices) {
++		Nanosic_cache_clear();
++		goto out_unlock;
++	}
++
++	rcu_assign_pointer(gInputDevices, NULL);
++	synchronize_rcu();
++	Nanosic_cache_clear();
++	Nanosic_input_destroy(devices);
++	dbgprint(DEBUG_LEVEL,"input release ok\n");
++
++out_unlock:
++	mutex_unlock(&gInputDevicesLock);
++
++	return 0;
++}
++
++bool
++Nanosic_input_enabled(void)
++{
++	return rcu_access_pointer(gInputDevices) != NULL;
++}
+diff --git a/drivers/input/keyboard/nanosic_driver/nano_input.h b/drivers/input/keyboard/nanosic_driver/nano_input.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..becad24eaee45a595a5f87260217d5d91b9cc494
+--- /dev/null
++++ b/drivers/input/keyboard/nanosic_driver/nano_input.h
+@@ -0,0 +1,302 @@
++﻿#ifndef __NANO_INPUT_H__
++#define __NANO_INPUT_H__
++
++
++// 8 Byte Keyboard ID(0x05) + (Ctrl,shift,alt,gui) + rev + 6byte(Key)
++// consumer:reportID(0x06) + 16*2 Bit(4 keys)
++static uint8_t HID_KeyboardReportDescriptor[]=
++{
++    0x05, 0x01,        //   Usage Page (Generic Desktop Ctrls) (61 Byte)
++    0x09, 0x06,        //   Usage (Keyboard)
++    0xA1, 0x01,        //   Collection (Application)
++    0x85, 0x05,        //   Report ID (5)
++    0x05, 0x07,        //   Usage Page (Kbrd/Keypad)
++
++    0x19, 0xE0,        //   Usage Minimum (0xE0)
++    0x29, 0xE7,        //   Usage Maximum (0xE7)
++    0x15, 0x00,        //   Logical Minimum (0)
++    0x25, 0x01,        //   Logical Maximum (1)
++    0x75, 0x01,        //   Report Size (1)
++    0x95, 0x08,        //   Report Count (8)
++    0x81, 0x02,        //   Input (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++    0x81, 0x03,        //   Input (Const,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++
++    0x95, 0x05,        //   Report Count (5)
++    0x05, 0x08,        //   Usage Page (LEDs)
++    0x19, 0x01,        //   Usage Minimum (Num Lock)
++    0x29, 0x05,        //   Usage Maximum (Kana)
++    0x91, 0x02,        //   Output (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position,Non-volatile)
++    0x95, 0x01,        //   Report Count (1)
++    0x75, 0x03,        //   Report Size (3)
++    0x91, 0x01,        //   Output (Const,Array,Abs,No Wrap,Linear,Preferred State,No Null Position,Non-volatile)
++
++    0x95, 0x06,        //   Report Count (6)
++    0x75, 0x08,        //   Report Size (8)
++    0x15, 0x00,        //   Logical Minimum (0)
++    0x26, 0xA4, 0x00,  //   Logical Maximum (164)
++    0x05, 0x07,        //   Usage Page (Kbrd/Keypad)
++    0x19, 0x00,        //   Usage Minimum (0x00)
++    0x2A, 0xA4, 0x00,  //   Usage Maximum (0xA4)
++    0x81, 0x00,        //   Input (Data,Array,Abs,No Wrap,Linear,Preferred State,No Null Position)
++    0xC0,              //   End Collection
++};
++
++// 8 Byte Keyboard ID(0x05) + (Ctrl,shift,alt,gui) + rev + 6byte(Key)
++// consumer:reportID(0x06) + 16*2 Bit(4 keys)
++static uint8_t HID_ConsumerReportDescriptor[]=
++{
++    0x05, 0x0C,       //    USAGE_PAGE (Consumer Devices) 25
++    0x09, 0x01,       //    USAGE (Consumer Control)
++    0xA1, 0x01,       //    COLLECTION (Application)
++    0x85, 0x06,       //    REPORT_ID (0x06)
++    0x15, 0x00,       //    LOGICAL_MINIMUM (0)
++    0x26, 0x80,0x03,  //    LOGICAL_MAXIMUM (0X0380)
++    0x19, 0x00,       //    USAGE_MINIMUM(0)
++    0x2A, 0x80,0x03,  //    USAGE_MAXIMUM(0x380)
++    0x75, 0x10,       //    REPORT_SIZE (16)
++    0x95, 0x01,       //    REPORT_COUNT (1)
++    0x81, 0x00,       //    INPUT (Cnst,Var,Abs)
++    0xC0,             //    End Collection
++};
++
++// mouse:reportID(0x2)
++static unsigned char HID_MouseReportDescriptor[] = {
++    0x05, 0x01,        // Usage Page (Generic Desktop Ctrls)
++    0x09, 0x02,        // Usage (Mouse)
++    0xA1, 0x01,        // Collection (Application)
++    0x85, 0x02,        //   Report ID (2)
++    0x09, 0x01,        //   Usage (Pointer)
++    0xA1, 0x00,        //   Collection (Physical)
++    0x05, 0x09,        //     Usage Page (Button)
++    0x19, 0x01,        //     Usage Minimum (0x01)
++    0x29, 0x05,        //     Usage Maximum (0x05)
++    0x15, 0x00,        //     Logical Minimum (0)
++    0x25, 0x01,        //     Logical Maximum (1)
++    0x95, 0x05,        //     Report Count (5)
++    0x75, 0x01,        //     Report Size (1)
++    0x81, 0x02,        //     Input (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++    0x95, 0x01,        //     Report Count (1)
++    0x75, 0x03,        //     Report Size (3)
++    0x81, 0x01,        //     Input (Const,Array,Abs,No Wrap,Linear,Preferred State,No Null Position)
++    0x05, 0x01,        //     Usage Page (Generic Desktop Ctrls)
++    0x09, 0x30,        //     Usage (X)
++    0x09, 0x31,        //     Usage (Y)
++    0x09, 0x38,        //     Usage (Wheel)
++    0x16, 0x00, 0x80,  //     Logical Minimum (-32768)
++    0x26, 0xFF, 0x7F,  //     Logical Maximum (32767)
++    0x75, 0x10,        //     Report Size (16)
++    0x95, 0x03,        //     Report Count (3)
++    0x81, 0x06,        //     Input (Data,Var,Rel,No Wrap,Linear,Preferred State,No Null Position)
++    0xC0,              //    End Collection
++    0xC0,              //    End Collection
++};
++
++#define TOUCH_PAD_X_SIZE_DESC         2879
++#define TOUCH_PAD_Y_SIZE_DESC         1799
++#define MI_DISPLAY_X_SIZE_DESC        94
++#define MI_DISPLAY_Y_SIZE_DESC        56
++
++// touch:reportID(0x19)
++static unsigned char HID_TouchReportDescriptor[] =
++{
++	//-----------------------------------------------
++	0x05, 0x0D,        // Usage Page (Digitizer)
++	0x09, 0x05,        // Usage (0x05:Touch Pad; 0x04:Touch Screen)
++	0xA1, 0x01,        // Collection (Application)
++	0x85, 0x19,        //   Report ID (25)
++	//----------------------
++	// button
++	0x15, 0x00,        //   Logical Minimum (0)
++	0x25, 0x01,        //   Logical Maximum (1)
++	0x35, 0x00,        //   Physical Minimum (0)
++	0x45, 0x01,        //   Physical Maximum (1)
++	0x75, 0x01,        //   Report Size (1)
++	0x95, 0x02,        //   Report Count (2)
++	0x05, 0x09,        //   Usage Page (Button)
++	0x09, 0x01,        //   Usage (Button 1)
++	0x09, 0x02,        //   Usage (Button 2)
++	0x81, 0x02,        //   Input (Data,Var,Abs)
++	0x95, 0x06,        //   Report Count (6)
++	0x81, 0x01,        //   Input (Cnst,Var,Abs)
++	//----------------------
++	// touch Pad
++	0x05, 0x0D,        //   Usage Page (Digitizer)
++	0x09, 0x22,        //   Usage (Finger)
++	0xA1, 0x02,        //   Collection (Logical)
++	0x09, 0x42,        //     Usage (Tip Switch)
++	0x15, 0x00,        //     Logical Minimum (0)
++	0x25, 0x01,        //     Logical Maximum (1)
++	0x75, 0x01,        //     Report Size (1)
++	0x95, 0x01,        //     Report Count (1)
++	0x81, 0x02,        //     Input (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++	0x09, 0x32,        //     Usage (In Range)
++	0x81, 0x02,        //     Input (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++	0x09, 0x47,        //     Usage(Touch Valid)
++	0x81, 0x02,        //     Input(Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++	0x95, 0x05,        //     Report Count (5)
++	0x81, 0x03,        //     Input (Const,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++	0x75, 0x08,        //     Report Size (8)
++	0x09, 0x51,        //     Usage (Contact identifier)
++	0x95, 0x01,        //     Report Count (1)
++	0x81, 0x02,        //     Input (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++	0x05, 0x01,        //     Usage Page (Generic Desktop Ctrls)
++	0x15, 0x00,        //     Logical Minimum (0)
++	0x26, (TOUCH_PAD_X_SIZE_DESC&0xff), ((TOUCH_PAD_X_SIZE_DESC>>8)&0xff),  //     Logical Maximum (3203)
++	0x75, 0x10,        //     Report Size (16)
++	0x55, 0x0F,        //     Unit Exponent(-1)
++	0x65, 0x11,        //     Unit(Centimeter,SI Linear)
++	0x09, 0x30,        //     Usage (X)
++	0x35, 0x00,        //     Physical Minimum (0)
++	0x46, (MI_DISPLAY_X_SIZE_DESC&0xff), ((MI_DISPLAY_X_SIZE_DESC >> 8)&0xff),  //     Physical Maximum (94)
++	0x81, 0x02,        //     Input (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++	0x09, 0x31,        //     Usage (Y)
++	0x26, (TOUCH_PAD_Y_SIZE_DESC&0xff), ((TOUCH_PAD_Y_SIZE_DESC>>8)&0xff),  //     Logical Maximum (1884)
++	0x46, (MI_DISPLAY_Y_SIZE_DESC&0xff), ((MI_DISPLAY_Y_SIZE_DESC >> 8)&0xff),  //     Physical Maximum (56)
++	0x81, 0x02,        //     Input (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++	0xC0,              //   End Collection
++	//-----------------------------------------------
++	0xA1, 0x02,        //   Collection (Logical)
++	0x05, 0x0D,        //     Usage Page (Digitizer)
++	0x09, 0x42,        //     Usage (Tip Switch)
++	0x15, 0x00,        //     Logical Minimum (0)
++	0x25, 0x01,        //     Logical Maximum (1)
++	0x75, 0x01,        //     Report Size (1)
++	0x95, 0x01,        //     Report Count (1)
++	0x81, 0x02,        //     Input (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++	0x09, 0x32,        //     Usage (In Range)
++	0x81, 0x02,        //     Input (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++	0x09, 0x47,        //     Usage(Touch Valid)
++	0x81, 0x02,        //     Input(Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++	0x95, 0x05,        //     Report Count (5)
++	0x81, 0x03,        //     Input (Const,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++	0x75, 0x08,        //     Report Size (8)
++	0x09, 0x51,        //     Usage (Contact identifier)
++	0x95, 0x01,        //     Report Count (1)
++	0x81, 0x02,        //     Input (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++	0x05, 0x01,        //     Usage Page (Generic Desktop Ctrls)
++	0x15, 0x00,        //     Logical Minimum (0)
++	0x26, (TOUCH_PAD_X_SIZE_DESC&0xff), ((TOUCH_PAD_X_SIZE_DESC>>8)&0xff),  //     Logical Maximum (4095)
++	0x75, 0x10,        //     Report Size (16)
++	0x55, 0x0F,        //     Unit Exponent(-1)
++	0x65, 0x11,        //     Unit(Centimeter,SI Linear)
++	0x09, 0x30,        //     Usage (X)
++	0x35, 0x00,        //     Physical Minimum (0)
++	0x46, (MI_DISPLAY_X_SIZE_DESC&0xff), ((MI_DISPLAY_X_SIZE_DESC >> 8)&0xff),  //     Physical Maximum (94)
++	0x81, 0x02,        //     Input (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++	0x09, 0x31,        //     Usage (Y)
++	0x26, (TOUCH_PAD_Y_SIZE_DESC&0xff), ((TOUCH_PAD_Y_SIZE_DESC>>8)&0xff),  //     Logical Maximum (1884)
++	0x46, (MI_DISPLAY_Y_SIZE_DESC&0xff), ((MI_DISPLAY_Y_SIZE_DESC >> 8)&0xff),  //     Physical Maximum (56)
++	0x81, 0x02,        //     Input (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++	0xC0,              //   End Collection
++	//-----------------------------------------------
++	0xA1, 0x02,        //   Collection (Logical)
++	0x05, 0x0D,        //     Usage Page (Digitizer)
++	0x09, 0x42,        //     Usage (Tip Switch)
++	0x15, 0x00,        //     Logical Minimum (0)
++	0x25, 0x01,        //     Logical Maximum (1)
++	0x75, 0x01,        //     Report Size (1)
++	0x95, 0x01,        //     Report Count (1)
++	0x81, 0x02,        //     Input (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++	0x09, 0x32,        //     Usage (In Range)
++	0x81, 0x02,        //     Input (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++	0x09, 0x47,        //     Usage(Touch Valid)
++	0x81, 0x02,        //     Input(Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++	0x95, 0x05,        //     Report Count (5)
++	0x81, 0x03,        //     Input (Const,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++	0x75, 0x08,        //     Report Size (8)
++	0x09, 0x51,        //     Usage (Contact identifier)
++	0x95, 0x01,        //     Report Count (1)
++	0x81, 0x02,        //     Input (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++	0x05, 0x01,        //     Usage Page (Generic Desktop Ctrls)
++	0x15, 0x00,        //     Logical Minimum (0)
++	0x26, (TOUCH_PAD_X_SIZE_DESC&0xff), ((TOUCH_PAD_X_SIZE_DESC>>8)&0xff),  //     Logical Maximum (4095)
++	0x75, 0x10,        //     Report Size (16)
++	0x55, 0x0F,        //     Unit Exponent(-1)
++	0x65, 0x11,        //     Unit(Centimeter,SI Linear)
++	0x09, 0x30,        //     Usage (X)
++	0x35, 0x00,        //     Physical Minimum (0)
++	0x46, (MI_DISPLAY_X_SIZE_DESC&0xff), ((MI_DISPLAY_X_SIZE_DESC >> 8)&0xff),  //     Physical Maximum (94)
++	0x81, 0x02,        //     Input (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++	0x09, 0x31,        //     Usage (Y)
++	0x26, (TOUCH_PAD_Y_SIZE_DESC&0xff), ((TOUCH_PAD_Y_SIZE_DESC>>8)&0xff),  //     Logical Maximum (1884)
++	0x46, (MI_DISPLAY_Y_SIZE_DESC&0xff), ((MI_DISPLAY_Y_SIZE_DESC >> 8)&0xff),  //     Physical Maximum (56)
++	0x81, 0x02,        //     Input (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++	0xC0,              //   End Collection
++	//-----------------------------------------------
++	0x05, 0x0D,        //   Usage Page (Digitizer)
++	0x09, 0x54,        //   Usage (Contact Ouunt)
++	0x95, 0x01,        //   Report Count (1)
++	0x75, 0x08,        //   Report Size (8)
++	0x15, 0x00,        //   Logical Minimum (0)
++	0x25, 0x08,        //   Logical Maximum (8)
++	0x81, 0x02,        //   Input (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
++	0x09, 0x55,        //   Usage (Contact Ouunt Maximum)
++	0xb1, 0x02,        //   Feature (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position,Non-volatile)
++	//-----------------------------------------------
++	// end
++	0xC0,              // End Collection
++};
++
++// Vendor:
++// ReportId(0x24) + 63byte (Usb->Pc)
++// ReportId(0x23) + 31byte (Usb->Pc)
++// ReportId(0x4e) + 31byte (Pc->USB)
++// ReportId(0x4f) + 63byte (Pc->USB)
++static uint8_t HID_VendorReportDescriptor[]=
++{ // 76 Byte
++    0x06,0x01,0xFF, // USAGE_PAGE (Talon Specific) (42 byte)
++    0x09,0x04, // USAGE (diagnostic)
++    0xA1,0x01, // COLLECTION (Application)
++
++    0xA1, 0x02,  //   Collection (Logical)
++    0x85, 0x22,  //   Report ID (0x22)
++    0x09, 0x14,  //   Usage (0x14)
++    0x15, 0x80,  //   Logical Minimum (-128)
++    0x25, 0x7F,  //   Logical Maximum (127)
++    0x75, 0x08,  //   Report Size (8)
++    0x95, 0x0F,  //   Report Count (15)
++    0x81, 0x22,  //   Input (Data,Var,Abs,No Wrap,Linear,No Preferred State,No Null Position)
++    0xC0,        //   End Collection
++
++    0xA1,0x02, // COLLECTION (Logical) // 17 byte
++    0x85,0x23, // REPORT_ID (0x23)
++    0x09,0x14, // USAGE (byte)
++    0x15,0x80, // LOGICAL_MINIMUM (-128)
++    0x25,0x7F, // LOGICAL_MAXIMUM (127)
++    0x75,0x08, // REPORT_SIZE (8)
++    0x95,0x1F, // REPORT_COUNT (63)
++    0x81,0x22, // INPUT (Data,Var,Abs,NPrf)
++    0xC0,      // END_COLLECTION
++
++    0xA1,0x02, // COLLECTION (Logical)
++    0x85,0x24, // REPORT_ID (0x24)
++    0x09,0x14, // USAGE (byte)
++    0x15,0x80, // LOGICAL_MINIMUM (-128)
++    0x25,0x7F, // LOGICAL_MAXIMUM (127)
++    0x75,0x08, // REPORT_SIZE (8)
++    0x95,0x3F, // REPORT_COUNT (63)
++    0x81,0x22, // INPUT (Data,Var,Abs,NPrf)
++    0xC0,      // END_COLLECTION
++
++    0xA1,0x02, // COLLECTION (Logical)
++    0x85,0x4E, // REPORT_ID (0x4F)
++    0x09,0x14, // USAGE (byte)
++    0x15,0x80, // LOGICAL_MINIMUM (-128)
++    0x25,0x7F, // LOGICAL_MAXIMUM (127)
++    0x75,0x08, // REPORT_SIZE (8)
++    0x95,0x1F, // REPORT_COUNT (63)
++    0x91,0x22, // OUTPUT (Data,Var,Abs,NPrf)
++    0xC0,      // END_COLLECTION
++
++    0xA1,0x02, // COLLECTION (Logical)
++    0x85,0x4F, //REPORT_ID (0x4F)
++    0x09,0x14, // USAGE (byte)
++    0x15,0x80, // LOGICAL_MINIMUM (-128)
++    0x25,0x7F, // LOGICAL_MAXIMUM (127)
++    0x75,0x08, // REPORT_SIZE (8)
++    0x95,0x3F, // REPORT_COUNT (63)
++    0x91,0x22, // OUTPUT (Data,Var,Abs,NPrf)
++    0xC0,      // END_COLLECTION
++    0xC0,      // END_COLLECTION
++};
++#endif
+diff --git a/drivers/input/keyboard/nanosic_driver/nano_macro.h b/drivers/input/keyboard/nanosic_driver/nano_macro.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..ca3d09c89ddf5f1deca49aba777bef4bf271d5f3
+--- /dev/null
++++ b/drivers/input/keyboard/nanosic_driver/nano_macro.h
+@@ -0,0 +1,314 @@
++﻿/** ***************************************************************************
++ * @file nano_macro.h
++ *
++ */
++#ifndef _NANO_MACRO_H_
++#define _NANO_MACRO_H_
++
++#include <linux/device.h>
++#include <linux/sched.h>
++#include <linux/slab.h>
++#include <linux/version.h>
++#include <linux/delay.h>
++#include <linux/gpio.h>
++#include <linux/i2c.h>
++#include <linux/input.h>
++#include <linux/input/mt.h>
++#include <linux/mutex.h>
++#include <linux/timer.h>
++#include <linux/timex.h>
++#include <linux/timekeeping.h>
++#include <linux/rtc.h>
++
++/*SDK版本号*/
++#define DRV_VERSION  "1.3.3"
++
++#define DRV_TOKEN    "nanodev"
++
++#define DEBUG_LEVEL	            (7)
++#define INFO_LEVEL	            (5)
++#define ERROR_LEVEL	            (3)
++#define ALERT_LEVEL	            (1)
++
++/*设备挂载的i2c bus id*/
++#define I2C_BUS_ID              (2)
++
++/*设备的i2c addr*/
++#define I2C_SLAVE_ADDR          (0x4c)  /*high 7bits   从设备地址，第一个字节的高7位，后一位是读写位*/
++
++/*默认写的i2c长度是66bytes*/
++#define I2C_DATA_LENGTH_WRITE   (66)
++
++/*默认读的i2c长度是67bytes*/
++#define I2C_DATA_LENGTH_READ    (68)
++
++/*I2C GPIO中断线的中断编号 , 需要依据平台重新设置*/
++#define I2C_GPIO_IRQNO          (60)
++
++#define FIELD_HOST              (0x80)
++#define FIELD_803X              (0x18)
++#define FIELD_176X              (0x38)
++
++/*input设备结构体*/
++struct nano_input_create_dev {
++	__u8 name[128];
++	__u8 phys[64];
++	__u8 uniq[64];
++	__u8 *rd_data;
++	__u16 rd_size;
++	__u16 bus;
++	__u32 vendor;
++	__u32 product;
++	__u32 version;
++	__u32 country;
++} __attribute__((__packed__));
++
++typedef int (*handler_expired)(void);
++//typedef int (*handler_tasklet)(void);
++typedef int (*handler_workqueue)(void* data);
++
++/*worker 结构体信息*/
++struct nano_worker_client{
++    struct work_struct worker;
++    struct workqueue_struct* worker_queue;
++    struct delayed_work worker_delay;
++    handler_workqueue worker_func;
++    void * worker_data;
++    atomic_t schedule_count;
++    atomic_t schedule_delay_count;
++};
++
++/*i2c 设备信息*/
++struct nano_i2c_client{
++    handler_workqueue func; 	/*i2c read function*/
++    atomic_t i2c_read_count;  	/*i2c读次数*/
++    atomic_t i2c_error_count; 	/*错误包数*/
++    int  i2c_bus_id;        	/*I2C bus id*/
++    int  i2c_slave_addr;    	/*I2C slave device address*/
++    int  irqno;
++    int  irqflags;
++    bool irq_registered;
++    bool read_pending;
++    struct nano_worker_client* worker;
++    struct device *dev;
++    struct input_dev *input_dev;
++    struct spinlock input_report_lock;
++};
++
++/*input数据包类型*/
++typedef enum{
++    EM_PACKET_KEYBOARD = 0, /*键盘*/
++    EM_PACKET_CONSUMER,    /*多媒体*/
++    EM_PACKET_MOUSE,        /*鼠标*/
++    EM_PACKET_TOUCH,        /*触摸*/
++    EM_PACKET_VENDOR,       /*vendor*/
++    EM_PACKET_UNKOWN,       /*未知*/
++}EM_PacketType;;
++
++/*screen status*/
++typedef enum {
++    SCREEN_OFF,
++    SCREEN_ON,
++}Screen_StatusType;
++
++#define SCREEN_DATA_LENGTH (9)
++#define SCREEN_STATUS_OFFSET (8)
++
++/*
++ * Logging and Debugging
++ */
++    /* The main debug macro.  Uncomment to enable debug messages */
++#define DEBUG
++
++    /* Make sure we have a per-module token */
++#ifndef DRV_TOKEN
++#error Module must #define DRV_TOKEN to be a short nickname of the module.
++#endif
++    /* Error messages -- always sent to log */
++#undef errprint
++#undef errmsg
++#define errprint(__format_and_args...) \
++    printk(DRV_TOKEN ": ERROR: " __format_and_args)
++
++#define errmsg(__msg...) errprint(DRV_TOKEN,##__msg)
++
++//module_param(debug,int,S_IRUSR|S_IWUSR|S_IWGRP|S_IRGRP);
++//MODULE_PARM_DESC(debug, "Set internal debugging level, higher is more verbose");
++
++/*设置默认打印级别*/
++extern int debuglevel;
++
++#undef dbgprint
++#undef dbgmsg
++#define dbgprint(__level, __format,__args...)   \
++do {                                           \
++    if ((int)debuglevel >= (int)__level) {\
++        struct timespec64  tsc;\
++        struct rtc_time tm;\
++        ktime_get_real_ts64(&tsc);\
++        rtc_time64_to_tm(tsc.tv_sec,&tm);\
++        switch((int)debuglevel) {      \
++            case 0: \
++            case 1: \
++            case 2:  printk("[%02d:%02d:%02d.%03zu] <2>" DRV_TOKEN ": " __format , tm.tm_hour, tm.tm_min, tm.tm_sec, tsc.tv_nsec/1000000, ##__args); break; \
++            case 3:  printk("[%02d:%02d:%02d.%03zu] <3>" DRV_TOKEN ": " __format , tm.tm_hour, tm.tm_min, tm.tm_sec, tsc.tv_nsec/1000000, ##__args); break; \
++            case 4:  printk("[%02d:%02d:%02d.%03zu] <4>" DRV_TOKEN ": " __format , tm.tm_hour, tm.tm_min, tm.tm_sec, tsc.tv_nsec/1000000, ##__args); break; \
++            case 5:  printk("[%02d:%02d:%02d.%03zu] <5>" DRV_TOKEN ": " __format , tm.tm_hour, tm.tm_min, tm.tm_sec, tsc.tv_nsec/1000000, ##__args); break; \
++            case 6:  printk("[%02d:%02d:%02d.%03zu] <6>" DRV_TOKEN ": " __format , tm.tm_hour, tm.tm_min, tm.tm_sec, tsc.tv_nsec/1000000, ##__args); break; \
++            default: printk("[%02d:%02d:%02d.%03zu] <7>" DRV_TOKEN ": " __format , tm.tm_hour, tm.tm_min, tm.tm_sec, tsc.tv_nsec/1000000, ##__args); break; \
++        } \
++    }\
++} while (0)
++
++#ifdef DEBUG
++    /**
++     * @brief Send a debug message to the log facility.
++     * @ingroup albrxdoc_util
++     * @details This macro sends a message to the logging facility with a
++     * simple token prefix.  This message is delivered iff the __level
++     * parameter is not greater than the value of the \c debug static variable.
++     * @note If \c DEBUG is undefined (i.e. the \#define is not active), no
++     * debug messages are sent to the logging facility, regardless of level.
++     */
++#define dbgmsg(__level,__msg...) dbgprint(__level,DRV_TOKEN,##__msg)
++#else /* !DEBUG */
++#define dbgmsg(__level,__msg...)
++#endif
++    /* Assertions -- only checked if DEBUG is defined */
++#undef ASSERT
++#ifdef DEBUG
++#define ASSERT(__condition,__fail_action) \
++    do { \
++        if (!(__condition)) { \
++            errmsg("ASSERT(%s:%d): %s\n",__FILE__,__LINE__,#__condition); \
++            __fail_action ; \
++        } \
++    } while (0)
++#else
++#define ASSERT(__c,__f)
++#endif
++
++extern struct nano_i2c_client* gI2c_client;
++
++/*打印raw data数组*/
++static inline void rawdata_show(const char* descp,char* buf , size_t size)
++{
++	int i=0;
++	char display[300]={0};
++
++	if(!descp)
++		return;
++
++	strcat(display,"[[[");
++	for (i = 0; i < (size>15?15:size); i++){
++		char  str[4]={0};
++		snprintf(str,sizeof(str),"%02X",buf[i]);
++		strcat(display,str);
++	}
++	strcat(display,"]]]");
++
++	dbgprint(INFO_LEVEL,"%s -> %s\n",descp,display);
++}
++
++extern int  Nanosic_chardev_register(void);
++extern void Nanosic_chardev_release(void);
++extern int  Nanosic_chardev_client_write(char* data, size_t datalen);
++extern int  Nanosic_chardev_client_notify_close(void);
++extern void Nanosic_timer_register(struct nano_i2c_client* i2c_client);
++extern void Nanosic_timer_release(void);
++extern int  Nanosic_sysfs_create(struct device* dev);
++extern void Nanosic_sysfs_release(struct device* dev);
++extern struct nano_worker_client*
++            Nanosic_workQueue_register(struct nano_i2c_client* i2c_client);
++extern void Nanosic_workQueue_release(struct nano_worker_client* worker_client);
++extern void Nanosic_workQueue_flush(struct nano_worker_client* worker_client);
++extern void Nanosic_workQueue_schedule(struct nano_worker_client* worker_client);
++extern int  Nanosic_i2c_read(struct nano_i2c_client* i2c_client,void *buf, size_t len);
++extern int  Nanosic_i2c_write(struct nano_i2c_client* i2c_client,void *buf, size_t len);
++extern int  Nanosic_i2c_request_status(struct nano_i2c_client* i2c_client);
++extern int  Nanosic_i2c_request_status_locked(struct nano_i2c_client* i2c_client);
++extern int  Nanosic_i2c_read_locked(struct nano_i2c_client* i2c_client,void *buf, size_t len);
++extern int  Nanosic_i2c_write_locked(struct nano_i2c_client* i2c_client,void *buf, size_t len);
++extern int  Nanosic_i2c_parse(char* data, size_t datalen);
++extern int  Nanosic_i2c_read_handler(void* data);
++extern struct nano_i2c_client*
++            Nanosic_i2c_register(int irqno,u32 irq_flags,int i2c_bus_id, int i2c_slave_addr);
++extern void Nanosic_i2c_release(struct nano_i2c_client* i2c_client);
++extern int  Nanosic_i2c_detect(struct i2c_client *client, struct i2c_board_info *info);
++extern int  Nanosic_i2c_read_version(struct i2c_client *client);
++extern irqreturn_t
++            Nanosic_i2c_irq(int irq, void *dev_id);
++extern int  Nanosic_input_register(void);
++extern int  Nanosic_input_release(void);
++extern bool Nanosic_input_enabled(void);
++extern int  Nanosic_input_write(EM_PacketType type ,void *buf, size_t len);
++extern int  Nanosic_GPIO_recovery(struct nano_i2c_client* client , char* data, int datalen);
++extern int  Nanosic_GPIO_register(int vdd_pin, int reset_pin, int status_pin, int irq_pin,int sleep_pin);
++extern int  Nanosic_Hall_notify(int hall_n_pin, int hall_s_pin);
++extern int  Nanosic_RequestGensor_notify(void);
++extern void Nanosic_GPIO_release(void);
++extern void Nanosic_GPIO_irq_release(void);
++extern bool Nanosic_GPIO_irq_registered_locked(void);
++extern int  Nanosic_GPIO_sleep(bool sleep);
++extern int  Nanosic_GPIO_sleep_locked(bool sleep);
++extern int  Nanosic_GPIO_irqget(void);
++extern int  Nanosic_GPIO_irq_level_locked(void);
++extern int  Nanosic_GPIO_reset(void);
++extern int  Nanosic_GPIO_reset_locked(void);
++extern int  Nanosic_GPIO_set(unsigned int gpio_offset, bool gpio_level);
++extern void Nanosic_cache_expire(struct timer_list *t);
++extern int  Nanosic_cache_insert(EM_PacketType type ,void *data, size_t datalen);
++extern int  Nanosic_cache_init(void);
++extern int  Nanosic_cache_clear(void);
++extern int  Nanosic_cache_release(void);
++extern int  Nanosic_cache_put(void);
++extern int  Nanosic_PM_init(void);
++extern void Nanosic_PM_free(void);
++extern int  Nanosic_PM_try_wakeup(void);
++extern int  Nanosic_PM_try_wakeup_locked(void);
++
++extern char gVers803x[21];
++extern char gVers176x[21];
++extern short gHallStatus;
++extern bool g_panel_status;
++extern int g_wakeup_irqno;
++extern int gpio_hall_n_pin;
++extern int gpio_hall_s_pin;
++extern struct mutex g_nanosic_lifecycle_lock;
++extern struct mutex g_nanosic_hw_lock;
++extern bool g_nanosic_hw_ready;
++extern bool g_nanosic_hw_recovering;
++extern bool g_nanosic_hw_suspended;
++
++#if 0
++extern void Nanosic_GPIO_set(bool status);
++#endif
++
++#define STREAM_TO_UINT8(u8, p)   {u8 = (unsigned char)(*(p)); (p) += 1;}
++#define STREAM_TO_UINT16(u16, p) {u16 = ((unsigned short)(*(p)) + (((unsigned short)(*((p) + 1))) << 8)); (p) += 2;}
++
++
++struct xiaomi_keyboard_data {
++    void *notifier_cookie;
++    bool dev_pm_suspend;
++    bool main_irq_wake_enabled;
++    bool status_irq_wake_enabled;
++    int irq;
++    struct workqueue_struct *event_wq;
++    struct work_struct early_resume_work;
++    struct work_struct resume_work;
++    struct work_struct early_suspend_work;
++    struct work_struct suspend_work;
++};
++
++__attribute__((unused)) static int xiaomi_keyboard_init(struct nano_i2c_client* i2c_client);
++__attribute__((unused)) static void keyboard_early_resume_work(struct work_struct *work);
++__attribute__((unused)) static void keyboard_resume_work(struct work_struct *work);
++__attribute__((unused)) static void keyboard_early_suspend_work(struct work_struct *work);
++__attribute__((unused)) static void keyboard_suspend_work(struct work_struct *work);
++__attribute__((unused)) static int xiaomi_keyboard_pm_suspend(struct device *dev);
++__attribute__((unused)) static int xiaomi_keyboard_pm_resume(struct device *dev);
++__attribute__((unused)) static const struct dev_pm_ops xiaomi_keyboard_pm_ops;
++
++
++#endif /* _ALBRX_H_ */
+diff --git a/drivers/input/keyboard/nanosic_driver/nano_pm.c b/drivers/input/keyboard/nanosic_driver/nano_pm.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..0118adfe10d24a4d4ee7b1e77df10f0228ae5044
+--- /dev/null
++++ b/drivers/input/keyboard/nanosic_driver/nano_pm.c
+@@ -0,0 +1,185 @@
++﻿/** ***************************************************************************
++ * @file nano_timer.c
++ *
++ * @brief nanosic timer file
++ *
++ * <em>Copyright (C) 2010, Nanosic, Inc.  All rights reserved.</em>
++ * Author : Bin.yuan bin.yuan@nanosic.com
++ * */
++
++/*
++ * This software is licensed under the terms of the GNU General Public
++ * License version 2, as published by the Free Software Foundation, and
++ * may be copied, distributed, and modified under those terms.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ */
++
++#include <linux/module.h>
++#include <linux/timer.h>
++#include <linux/jiffies.h>
++#include <linux/gpio/consumer.h>
++#include "nano_macro.h"
++
++#define PM_TIMER_TIMEOUT_MS 20000
++
++static struct timer_list pm_timer;
++static struct work_struct pm_sleep_work;
++static bool pm_initialized;
++
++/** ************************************************************************//**
++*  @func Nanosic_PM_Sleep
++*
++*  @brief use to control 803 go to sleep
++** */
++/** ************************************************************************//**
++*  @func Nanosic_PM_try_wakeup
++*
++*  @brief try to control 803 wakeup from lower power mode
++** */
++int Nanosic_PM_try_wakeup_locked(void)
++{
++    int err;
++    int level;
++    int retry = 3;
++
++    lockdep_assert_held(&g_nanosic_hw_lock);
++
++    if (!pm_initialized)
++        return -ENODEV;
++    if (!READ_ONCE(g_panel_status))
++        return 0;
++
++    /*get gpio_irq_pin's level , high level present 803 in running state*/
++    level = Nanosic_GPIO_irq_level_locked();
++    if (level < 0)
++        return level;
++
++    mod_timer(&pm_timer, jiffies + msecs_to_jiffies(PM_TIMER_TIMEOUT_MS));
++    err = Nanosic_GPIO_sleep_locked(true);
++    if (err)
++        return err;
++
++    if (level == 0) {
++        dbgprint(ERROR_LEVEL,"waiting for wakeup...\n");
++        mdelay(25);
++        while (retry--) {
++            /*try three times*/
++            level = Nanosic_GPIO_irq_level_locked();
++            if (level < 0)
++                return level;
++            if (level > 0)
++                break;
++
++            /*reset wn8030*/
++            if (retry == 0) {
++                err = Nanosic_GPIO_reset_locked();
++                mdelay(1);
++                return err;
++            }
++
++            /*irq low level duration is 1ms*/
++            mdelay(1);
++        }
++    }
++
++    return 0;
++}
++
++int Nanosic_PM_try_wakeup(void)
++{
++    int err;
++
++    mutex_lock(&g_nanosic_hw_lock);
++    err = Nanosic_PM_try_wakeup_locked();
++    mutex_unlock(&g_nanosic_hw_lock);
++
++    return err;
++}
++
++/** **************************************************************************
++* @func  Nanosic_PM_expire
++*
++* @brief Handler for timer expire
++*
++** */
++static void Nanosic_PM_sleep_work(struct work_struct *work)
++{
++    int err;
++
++    mutex_lock(&g_nanosic_hw_lock);
++    /* New traffic may have rearmed the timer before this work ran. */
++    if (pm_initialized && !timer_pending(&pm_timer)) {
++        dbgprint(INFO_LEVEL,"going to sleep\n");
++        err = Nanosic_GPIO_sleep_locked(false);
++        if (err && err != -EHOSTDOWN)
++            dbgprint(ERROR_LEVEL,"PM sleep failed: %d\n",err);
++    }
++    mutex_unlock(&g_nanosic_hw_lock);
++}
++
++static void Nanosic_PM_expire(struct timer_list *timer)
++{
++    schedule_work(&pm_sleep_work);
++}
++
++/** ************************************************************************//**
++*  @func Nanosic_timer_register
++*
++*  @brief create a timer
++*
++** */
++int Nanosic_PM_init(void)
++{
++    int err;
++
++    INIT_WORK(&pm_sleep_work, Nanosic_PM_sleep_work);
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4,14,0)
++     setup_timer(&pm_timer, Nanosic_PM_expire, 0);
++#else
++     timer_setup(&pm_timer, Nanosic_PM_expire, 0);
++#endif
++    mutex_lock(&g_nanosic_hw_lock);
++    if (!g_nanosic_hw_ready) {
++        err = -ENODEV;
++        goto out_unlock;
++    }
++
++    pm_initialized = true;
++    err = Nanosic_PM_try_wakeup_locked();
++    if (err)
++        pm_initialized = false;
++
++out_unlock:
++    mutex_unlock(&g_nanosic_hw_lock);
++    if (err) {
++        del_timer_sync(&pm_timer);
++        cancel_work_sync(&pm_sleep_work);
++    }
++
++    if (!err)
++        dbgprint(ALERT_LEVEL,"PM module initial\n");
++    return err;
++}
++
++/** ************************************************************************//**
++ *  @func Nanosic_timer_exit
++ *
++ *  @brief  destroy the timer
++ *
++ ** */
++void Nanosic_PM_free(void)
++{
++    mutex_lock(&g_nanosic_hw_lock);
++    pm_initialized = false;
++    mutex_unlock(&g_nanosic_hw_lock);
++
++    del_timer_sync(&pm_timer);
++    cancel_work_sync(&pm_sleep_work);
++
++    dbgprint(ALERT_LEVEL,"PM module release\n");
++}
+diff --git a/drivers/input/keyboard/nanosic_driver/nano_sysfs.c b/drivers/input/keyboard/nanosic_driver/nano_sysfs.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..5e6ba57861ac1f14a69ff8ed68d83849d0ec1ea7
+--- /dev/null
++++ b/drivers/input/keyboard/nanosic_driver/nano_sysfs.c
+@@ -0,0 +1,435 @@
++﻿/** ***************************************************************************
++ * @file nano_sysfs.c
++ *
++ * @brief Create device sysfs node
++ *        Create /sys/class/nanodev/nanodev0/_debuglevel
++ *        Create /sys/class/nanodev/nanodev0/_schedule
++ *        Create /sys/class/nanodev/nanodev0/_versioncode
++ *
++ * <em>Copyright (C) 2010, Nanosic, Inc.  All rights reserved.</em>
++ * Author : Bin.yuan bin.yuan@nanosic.com
++ * */
++
++/*
++ * This software is licensed under the terms of the GNU General Public
++ * License version 2, as published by the Free Software Foundation, and
++ * may be copied, distributed, and modified under those terms.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ */
++
++#include <linux/init.h>
++#include <linux/atomic.h>
++#include <linux/device.h>
++#include <linux/kdev_t.h>
++#include <linux/sysfs.h>
++#include "nano_macro.h"
++
++int debuglevel = INFO_LEVEL;
++
++/** ************************************************************************//**
++ * @func debuglevel_show
++ *
++ * @brief null
++ ** */
++static ssize_t
++debuglevel_show(struct device *dev, struct device_attribute *attr,char *buf)
++{
++    return sprintf(buf,"debuglevel=%d\n",debuglevel);
++}
++
++/** ************************************************************************//**
++ * @func debuglevel_show
++ *
++ * @brief null
++ ** */
++static ssize_t
++debuglevel_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
++{
++	int ret;
++	unsigned int i;
++    char debuglevel_data[16] = {0x27, 0x00, 0xFF, 0xFF};
++
++	ret = kstrtouint(buf, 10, &i);
++    if(ret)
++        return 0;
++
++    debuglevel = i;
++    debuglevel_data[1] = (char)i;
++    Nanosic_chardev_client_write(debuglevel_data, 16);
++
++    return count;
++}
++
++/** ************************************************************************//**
++ * @func schedule_show
++ *
++ * @brief null
++ ** */
++static ssize_t
++schedule_show(struct device *dev, struct device_attribute *attr,char *buf)
++{
++    struct nano_i2c_client* i2c_client = gI2c_client;
++
++    if(!IS_ERR_OR_NULL(i2c_client) && !IS_ERR_OR_NULL(i2c_client->worker))
++        return sprintf(buf,"schedule=%d i2c-read=%d i2c-read-error=%d\n",
++                atomic_read(&i2c_client->worker->schedule_count),atomic_read(&i2c_client->i2c_read_count),
++                atomic_read(&i2c_client->i2c_error_count));
++    else
++        return sprintf(buf,"schedule error\n");
++}
++
++/** ************************************************************************//**
++ * @func schedule_store
++ *
++ * @brief 通过echo 5 >  /sys/class/nanodev/nanodev0/_schedule 方式来模拟i2c中断的次数,并执行5次i2c_read
++ ** */
++static ssize_t
++schedule_store(struct device *dev, struct device_attribute *attr,const char *buf, size_t count)
++{
++	int ret;
++	unsigned int i;
++	unsigned int schedule_count;
++	struct nano_i2c_client* i2c_client = gI2c_client;
++
++	ret = kstrtouint(buf, 10, &i);
++    if(ret)
++        return 0;
++
++    if(IS_ERR_OR_NULL(i2c_client))
++        return count;
++
++    schedule_count = i> 10000 ? 10000 : i;
++
++    while(schedule_count)
++    {
++        Nanosic_workQueue_schedule(i2c_client->worker);
++        schedule_count--;
++    }
++
++//    Nanosic_GPIO_set(i?true:false);
++
++    return count;
++}
++
++/** ************************************************************************//**
++ * @func version_code_show
++ *
++ * @brief null
++ ** */
++static ssize_t
++version_SDK_show(struct device *dev, struct device_attribute *attr,char *buf)
++{
++    return sprintf(buf,"SDK %s\n",DRV_VERSION);
++}
++
++
++/** ************************************************************************//**
++ * @func version_code_store
++ *
++ * @brief 查看驱动版本号
++ ** */
++static ssize_t
++version_SDK_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
++{
++    return count;
++}
++
++/** ************************************************************************//**
++ * @func version_803x_show
++ *
++ * @brief 查看803x版本
++ ** */
++static ssize_t
++version_803x_show(struct device *dev, struct device_attribute *attr,char *buf)
++{
++    return sprintf(buf,"version803x=%s\n",strlen(gVers803x)>0?gVers803x:"null");
++}
++
++/** ************************************************************************//**
++ * @func version_803x_store
++ *
++ * @brief 发送读803x版本命令
++ ** */
++static ssize_t
++version_803x_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
++{
++    struct nano_i2c_client* i2c_client = gI2c_client;
++
++    if(i2c_client)
++    {
++        int i=2;
++        char read_803_vers_cmd[I2C_DATA_LENGTH_WRITE]={0x32,0x00,0x4F,0x30,0x80,FIELD_803X,0x01,0x00,0x00};
++        memset(gVers803x,0,sizeof(gVers803x));
++        for(;i<8;i++)
++        {
++            read_803_vers_cmd[8] +=read_803_vers_cmd[i];/*cal sum*/
++        }
++        rawdata_show("request 803 version",read_803_vers_cmd,sizeof(read_803_vers_cmd));
++        Nanosic_i2c_write(i2c_client,read_803_vers_cmd,sizeof(read_803_vers_cmd));
++    }
++
++    return count;
++}
++
++/** ************************************************************************//**
++ * @func version_176x_show
++ *
++ * @brief 查看keypad版本命令
++ ** */
++static ssize_t
++version_176x_show(struct device *dev, struct device_attribute *attr,char *buf)
++{
++    bool keypad_conneted = (gHallStatus>>0)&0x1;
++    bool keypad_power    = (gHallStatus>>1)&0x1;
++    bool keypad_POGOPIN  = (gHallStatus>>6)&0x1;
++
++    if(keypad_conneted & keypad_power){
++        sprintf(buf,"Connected=[%d] Power=[%d] POGOPIN=[%s] versionKeyPad=[%s]\n",keypad_conneted,keypad_power,keypad_POGOPIN ?"ERROR":"OK",strlen(gVers176x)>0?gVers176x:"null");
++    }else{
++        sprintf(buf,"Connected=[%d] Power=[%d]\n",keypad_conneted,keypad_power);
++    }
++
++    return strlen(buf);
++}
++
++/** ************************************************************************//**
++ * @func version_176x_store
++ *
++ * @brief 发送读keypad版本命令
++ ** */
++static ssize_t
++version_176x_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
++{
++    struct nano_i2c_client* i2c_client = gI2c_client;
++
++    if(i2c_client)
++    {
++        int i=0;
++
++        char read_keypad_status[I2C_DATA_LENGTH_WRITE]={0x32,0x00,0x4E,0x31,FIELD_HOST,FIELD_176X,0xA1,0x01,0x01,0x00};
++        char read_keypad_vers_cmd[I2C_DATA_LENGTH_WRITE]={0x32,0x00,0x4F,0x30,FIELD_HOST,FIELD_176X,0x01,0x00};
++        gHallStatus = 0;
++
++        for(i=2;i<9;i++)
++            read_keypad_status[9] +=read_keypad_status[i];/*cal sum*/
++        rawdata_show("request keypad hall status",read_keypad_status,sizeof(read_keypad_status));
++        Nanosic_i2c_write(i2c_client,read_keypad_status,sizeof(read_keypad_status));
++
++        msleep(10);
++
++        memset(gVers176x,0,sizeof(gVers176x));
++        for(i=2;i<8;i++)
++            read_keypad_vers_cmd[8] +=read_keypad_vers_cmd[i];/*cal sum*/
++        rawdata_show("request keypad version",read_keypad_vers_cmd,sizeof(read_keypad_vers_cmd));
++        Nanosic_i2c_write(i2c_client,read_keypad_vers_cmd,sizeof(read_keypad_vers_cmd));
++    }
++
++    return count;
++}
++
++/** ************************************************************************//**
++ * @func sleep_803x_show
++ *
++ * @brief 查看803x版本
++ ** */
++static ssize_t
++sleep_803x_show(struct device *dev, struct device_attribute *attr,char *buf)
++{
++    return sprintf(buf,"sleep 803x\n");
++}
++
++/** ************************************************************************//**
++ * @func sleep_803x_store
++ *
++ * @brief 发送读803x版本命令
++ ** */
++static ssize_t
++sleep_803x_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
++{
++	int ret;
++	unsigned int i;
++
++    ret = kstrtouint(buf, 16, &i);
++    if(ret)
++        return ret;
++
++    ret = Nanosic_GPIO_sleep(i > 0);
++
++    return ret ? ret : count;
++}
++
++/** ************************************************************************//**
++ * @func gpio_set_show
++ *
++ * @brief gpio set help
++ ** */
++static ssize_t
++gpio_set_show(struct device *dev, struct device_attribute *attr,char *buf)
++{
++    return sprintf(buf,"usage echo pin level > _gpioset\n");
++}
++
++/** ************************************************************************//**
++ * @func gpio_set_store
++ *
++ * @brief 设置gpio pin电压
++ ** */
++static ssize_t
++gpio_set_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
++{
++    unsigned int gpio_offset;
++    unsigned int gpio_value;
++    int ret;
++
++    if (sscanf(buf, "%u %u", &gpio_offset, &gpio_value) != 2)
++        return -EINVAL;
++    if (gpio_value > 1)
++        return -EINVAL;
++
++    ret = Nanosic_GPIO_set(gpio_offset, gpio_value);
++    return ret ? ret : count;
++}
++
++/** ************************************************************************//**
++ * @func debuglevel_show
++ *
++ * @brief null
++ ** */
++static ssize_t
++dispatch_keycode_show(struct device *dev, struct device_attribute *attr,char *buf)
++{
++    return sprintf(buf,"dispatch_keycode_show\n");
++}
++
++/** ************************************************************************//**
++ * @func debuglevel_show
++ *
++ * @brief write keycode to input system for test
++ ** */
++static ssize_t
++dispatch_keycode_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
++{
++	int ret;
++	unsigned int i;
++    unsigned char down[12] = {0x57,0x00,0x39,0x05,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00};
++    unsigned char up[12]   = {0x57,0x00,0x39,0x05,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00};
++
++	ret = kstrtouint(buf, 16, &i);
++    if(ret)
++        return 0;
++
++    down[6] = i;
++
++    Nanosic_i2c_parse(down,sizeof(down));
++    Nanosic_i2c_parse(up,sizeof(up));
++
++    return count;
++}
++
++/** ************************************************************************//**
++ * @func _reset8030
++ *
++ * @brief null
++ ** */
++static ssize_t
++reset_8030_show(struct device *dev, struct device_attribute *attr,char *buf)
++{
++    return sprintf(buf, "Usage: echo 1 > _reset8030\n");
++}
++
++/** ************************************************************************//**
++ * @func _reset8030
++ *
++ * @brief reset wn8030
++ ** */
++static ssize_t
++reset_8030_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
++{
++    int ret;
++    unsigned int cmd;
++
++    ret = kstrtouint(buf, 10, &cmd);
++    if(ret)
++        return ret;
++
++    if(cmd != 1)
++        return -EINVAL;
++
++    ret = Nanosic_GPIO_reset();
++    return ret ? ret : count;
++}
++
++/*设置调试级别*/
++static DEVICE_ATTR(_debuglevel, 0600, debuglevel_show, debuglevel_store);
++
++/*统计workqueue运行次数*/
++static DEVICE_ATTR(_schedule, 0600, schedule_show, schedule_store);
++
++/*查看sdk版本号*/
++static DEVICE_ATTR(_versionSDK, 0600, version_SDK_show, version_SDK_store);
++
++/*键盘测试*/
++static DEVICE_ATTR(_keycode, 0600, dispatch_keycode_show, dispatch_keycode_store);
++
++/*查看803版本号*/
++static DEVICE_ATTR(_version803x, 0600, version_803x_show, version_803x_store);
++
++/*查看keypad版本号*/
++static DEVICE_ATTR(_version176x, 0600, version_176x_show, version_176x_store);
++
++/*控制803睡眠*/
++static DEVICE_ATTR(_sleep803x, 0600, sleep_803x_show, sleep_803x_store);
++
++/*gpio set method*/
++static DEVICE_ATTR(_gpioset, 0600, gpio_set_show, gpio_set_store);
++
++/*reset 8030*/
++static DEVICE_ATTR(_reset8030, 0600, reset_8030_show, reset_8030_store);
++
++static struct attribute *nanosic_sysfs_attrs[] = {
++    &dev_attr__debuglevel.attr,
++    &dev_attr__schedule.attr,
++    &dev_attr__versionSDK.attr,
++    &dev_attr__keycode.attr,
++    &dev_attr__version803x.attr,
++    &dev_attr__version176x.attr,
++    &dev_attr__sleep803x.attr,
++    &dev_attr__gpioset.attr,
++    &dev_attr__reset8030.attr,
++    NULL,
++};
++
++static const struct attribute_group nanosic_sysfs_group = {
++    .attrs = nanosic_sysfs_attrs,
++};
++
++/** ************************************************************************//**
++ * @func Nanosic_Sysfs_create
++ *
++ * @brief create sysfs node for nanosic i2c-hid driver
++ */
++int
++Nanosic_sysfs_create(struct device* dev)
++{
++    if (IS_ERR_OR_NULL(dev))
++        return -EINVAL;
++
++    return sysfs_create_group(&dev->kobj, &nanosic_sysfs_group);
++}
++
++/** ************************************************************************//**
++ * @func Nanosic_Sysfs_release
++ *
++ * @brief
++ */
++void
++Nanosic_sysfs_release(struct device* dev)
++{
++    if (!IS_ERR_OR_NULL(dev))
++        sysfs_remove_group(&dev->kobj, &nanosic_sysfs_group);
++}
+diff --git a/drivers/input/keyboard/nanosic_driver/nano_timer.c b/drivers/input/keyboard/nanosic_driver/nano_timer.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..c57584ccfb55872d05221b6c82d6be8e6bc49d47
+--- /dev/null
++++ b/drivers/input/keyboard/nanosic_driver/nano_timer.c
+@@ -0,0 +1,83 @@
++﻿/** ***************************************************************************
++ * @file nano_timer.c
++ *
++ * @brief nanosic timer file
++ *
++ * <em>Copyright (C) 2010, Nanosic, Inc.  All rights reserved.</em>
++ * Author : Bin.yuan bin.yuan@nanosic.com
++ * */
++
++/*
++ * This software is licensed under the terms of the GNU General Public
++ * License version 2, as published by the Free Software Foundation, and
++ * may be copied, distributed, and modified under those terms.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ */
++
++#include <linux/module.h>
++#include <linux/timer.h>
++#include <linux/jiffies.h>
++#include "nano_macro.h"
++
++static struct timer_data_t {
++    struct timer_list gTimer;
++    struct nano_i2c_client* i2c_client;
++} timer_data;
++
++#define HEARTBEAT  (10)                             /*1000ms的定时器*/
++
++/** ************************************************************************//**
++*  @func Nanosic_timer_handler
++*
++*  @brief Handler for timer expired
++*
++** */
++static
++void Nanosic_timer_handler(struct timer_list *t)
++{
++    struct timer_data_t *timer_data_p = from_timer(timer_data_p, t, gTimer);
++    struct nano_i2c_client* i2c_client =timer_data_p->i2c_client;
++    //dbgprint(ERROR_LEVEL,"liuyx: Nanosic_timer_handler\n");
++    timer_data.gTimer.expires = jiffies + HEARTBEAT * HZ/1000;   /* HZ/1000 表示 ms*/
++    mod_timer(&timer_data.gTimer, timer_data.gTimer.expires);               /* jiffies 表示 当前微秒级时间*/
++
++    if(IS_ERR_OR_NULL(i2c_client)){
++        dbgprint(ERROR_LEVEL,"i2c_client is NULL\n");
++        return;
++    }
++    /*通过定时读取i2c数据来测试*/
++    Nanosic_workQueue_schedule(i2c_client->worker);
++}
++
++ /** ************************************************************************//**
++ *  @func Nanosic_timer_register
++ *
++ *  @brief create a timer
++ *
++ ** */
++void Nanosic_timer_register(struct nano_i2c_client* i2c_client)
++{
++    timer_data.i2c_client = i2c_client;
++    dbgprint(ERROR_LEVEL,"liuyx: Nanosic_timer_register\n");
++    timer_setup(&timer_data.gTimer, Nanosic_timer_handler, 0);
++    timer_data.gTimer.expires = jiffies + HEARTBEAT * HZ/1000;
++    add_timer(&timer_data.gTimer);
++}
++
++/** ************************************************************************//**
++ *  @func Nanosic_timer_exit
++ *
++ *  @brief  destroy the timer
++ *
++ ** */
++void Nanosic_timer_release(void)
++{
++    dbgprint(ERROR_LEVEL,"liuyx: Nanosic_timer_release\n");
++    del_timer_sync(&timer_data.gTimer);
++    timer_data.i2c_client = NULL;
++}
+diff --git a/drivers/input/keyboard/nanosic_driver/nano_workqueue.c b/drivers/input/keyboard/nanosic_driver/nano_workqueue.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..7bad13a99e40998483d624c3c25cfe5d00b01f2f
+--- /dev/null
++++ b/drivers/input/keyboard/nanosic_driver/nano_workqueue.c
+@@ -0,0 +1,207 @@
++﻿/** ***************************************************************************
++ * @file nano_workqueue.c
++ *
++ * @brief workqueue demo
++ *
++ * <em>Copyright (C) 2010, Nanosic, Inc.  All rights reserved.</em>
++ * Author : Bin.yuan bin.yuan@nanosic.com
++ * */
++
++/*
++ * This software is licensed under the terms of the GNU General Public
++ * License version 2, as published by the Free Software Foundation, and
++ * may be copied, distributed, and modified under those terms.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ */
++
++#include <linux/module.h>
++#include <linux/interrupt.h>
++#include "nano_macro.h"
++
++/*重要信息只打印一次*/
++static bool print_once = true;
++
++/** **************************************************************************
++ * @func  Nanosic_workQueue_delay_handler
++ *
++ * @brief Entry for delay workqueue schedule
++ *        内核线程(进程)上下文 , 允许睡眠
++ ** */
++static void
++Nanosic_workQueue_delay_handler(struct work_struct* work)
++{
++	struct nano_worker_client *work_client = container_of(work, struct nano_worker_client, worker_delay.work);
++    struct nano_i2c_client* i2c_client = NULL;
++
++    dbgprint(ALERT_LEVEL,"running delay work %p\n",work_client);
++
++    if(IS_ERR_OR_NULL(work_client)){
++        dbgprint(DEBUG_LEVEL,"work_client is NULL\n");
++        return;
++    }
++
++    i2c_client = work_client->worker_data;
++    if(IS_ERR_OR_NULL(i2c_client)){
++        dbgprint(DEBUG_LEVEL,"i2c_client is NULL\n");
++        return;
++    }
++
++    if(IS_ERR_OR_NULL(i2c_client->func))
++        return;
++
++    while(atomic_read(&work_client->schedule_delay_count)){
++        i2c_client->func(i2c_client);
++        atomic_dec(&work_client->schedule_delay_count);
++    }
++}
++
++/** **************************************************************************
++ * @func  Nano_workQueue_handler
++ *
++ * @brief Entry for workqueue schedule
++ *        内核线程(进程)上下文 , 允许睡眠
++ ** */
++static void
++Nanosic_workQueue_handler(struct work_struct* work)
++{
++    struct nano_worker_client* work_client = container_of(work, struct nano_worker_client, worker);
++    struct nano_i2c_client* i2c_client = NULL;
++
++    if(IS_ERR_OR_NULL(work_client)){
++        dbgprint(DEBUG_LEVEL,"work_client is NULL\n");
++        return;
++    }
++
++    i2c_client = work_client->worker_data;
++    if(IS_ERR_OR_NULL(i2c_client)){
++        dbgprint(DEBUG_LEVEL,"i2c_client is NULL\n");
++        return;
++    }
++
++    if(print_once)
++    {
++        dbgprint(ALERT_LEVEL,"got i2c %p\n",i2c_client);
++        dbgprint(ALERT_LEVEL,"got work %p\n",work_client);
++        print_once = false;
++    }
++
++    if(IS_ERR_OR_NULL(i2c_client->func))
++        return;
++
++    i2c_client->func(i2c_client);
++
++}
++
++#if 0
++/** **************************************************************************
++ * @func  Nanosic_workQueue_schedule_external
++ *
++ * @brief used to tigger nanosic workQueue handler  支持软中断/中断上下文调用
++ ** */
++void
++Nanosic_workQueue_schedule_external(void)
++{
++    queue_work(worker_client.worker_queue, &worker_client.worker);
++}
++EXPORT_SYMBOL_GPL(Nanosic_workQueue_schedule_external);
++#endif
++
++/** **************************************************************************
++ * @func  Nano_workQueue_schedule
++ *
++ * @brief used to tigger nanosic workQueue handler
++ ** */
++void
++Nanosic_workQueue_schedule(struct nano_worker_client* worker_client)
++{
++    if(IS_ERR_OR_NULL(worker_client)){
++        dbgprint(ERROR_LEVEL,"worker_client is NULL\n");
++        return;
++    }
++    atomic_inc(&worker_client->schedule_count);                 /*记录总调度次数*/
++
++    if (!work_pending(&worker_client->worker))                  /*当前workqueue是不是在running*/
++        queue_work(worker_client->worker_queue, &worker_client->worker);
++    else{
++        atomic_inc(&worker_client->schedule_delay_count);       /*延时10ms后再调度*/
++        schedule_delayed_work(&worker_client->worker_delay,msecs_to_jiffies(22));
++    }
++}
++EXPORT_SYMBOL_GPL(Nanosic_workQueue_schedule);
++
++/** **************************************************************************
++ * @func  Nanosic_workQueue_register
++ *
++ * @brief Handler for create a workqueue
++ ** */
++struct nano_worker_client*
++Nanosic_workQueue_register(struct nano_i2c_client* i2c_client)
++{
++    struct nano_worker_client* worker_client = kzalloc(sizeof(struct nano_worker_client),GFP_KERNEL);
++    if(IS_ERR_OR_NULL(worker_client))
++        return NULL;
++
++    worker_client->worker_queue = create_singlethread_workqueue("nanosic workqueue");
++    if(IS_ERR_OR_NULL(worker_client->worker_queue)){
++        goto _err1;
++    }
++
++    /*initial delay workqueue*/
++	INIT_DELAYED_WORK(&worker_client->worker_delay, Nanosic_workQueue_delay_handler);
++    /*initial workqueue*/
++    INIT_WORK(&worker_client->worker, Nanosic_workQueue_handler);
++    atomic_set(&worker_client->schedule_count,0);
++    atomic_set(&worker_client->schedule_delay_count,0);
++    worker_client->worker_data = i2c_client;
++
++    return worker_client;
++
++ _err1:
++    dbgprint(ERROR_LEVEL,"Register workqueue err\n");
++    kfree(worker_client);
++    return NULL;
++}
++
++/** **************************************************************************
++ * @func  Nanosic_workQueue_flush
++ *
++ * @brief Drain queued work without destroying the workqueue
++ ** */
++void
++Nanosic_workQueue_flush(struct nano_worker_client* worker_client)
++{
++    if(IS_ERR_OR_NULL(worker_client))
++        return;
++
++    cancel_delayed_work_sync(&worker_client->worker_delay);
++    if(!IS_ERR_OR_NULL(worker_client->worker_queue))
++        flush_workqueue(worker_client->worker_queue);
++    atomic_set(&worker_client->schedule_delay_count, 0);
++}
++
++/** ************************************************************************//**
++ *  @func Nanosic_workQueue_release
++ *
++ *  @brief Handler for release workqueue
++ *
++ ** */
++void
++Nanosic_workQueue_release(struct nano_worker_client* worker_client)
++{
++    if(IS_ERR_OR_NULL(worker_client)){
++        dbgprint(ERROR_LEVEL,"worker_client is NULL\n");
++        return;
++    }
++
++	Nanosic_workQueue_flush(worker_client);
++
++    if(!IS_ERR_OR_NULL(worker_client->worker_queue))
++        destroy_workqueue(worker_client->worker_queue);
++
++    kfree(worker_client);
++}
+-- 
+2.56.1
+

@@ -1,0 +1,28 @@
+From 101bd07f1f8c2eb4c3af5e338968165e45280865 Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 00:41:30 +0800
+Subject: [PATCH 1/8] liuqin: Use the kernel 6.6 platform namespace
+
+Follow the common tree for the Kleaf kernel dependencies and keep TARGET_IS_TABLET set before inheriting the common product.
+---
+ extract-files.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/extract-files.py b/extract-files.py
+index b1642a0f11c2570fc7b9f72471e774c4aa08f91f..6abbaa18ee04b6e78dd5fff51dd5d2ffc2cb7a31 100644
+--- a/extract-files.py
++++ b/extract-files.py
+@@ -18,7 +18,7 @@ from extract_utils.main import (
+ 
+ namespace_imports = [
+     'device/xiaomi/sm8450-common',
+-    'hardware/qcom-caf/sm8450',
++    'hardware/qcom-caf/sm8450-6.6',
+     'hardware/xiaomi',
+     'vendor/qcom/opensource/commonsys-intf/display',
+     'vendor/xiaomi/sm8450-common',
+
+base-commit: 98a14ec7bc8d09ad3da57aad5a55f81961738c3e
+-- 
+2.56.1
+

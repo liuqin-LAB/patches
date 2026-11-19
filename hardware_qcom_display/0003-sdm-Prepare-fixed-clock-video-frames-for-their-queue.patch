@@ -1,0 +1,428 @@
+From 06a96048eac8822990066fc248e04d116825133a Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Thu, 19 Nov 2026 13:08:08 +0800
+Subject: [PATCH 3/3] sdm: Prepare fixed-clock video frames for their queued
+ refresh mode
+
+On single-link-clock video configurations with the same topology, compression and transfer time at each refresh, use the queued timing for composition and atomic QoS. Keep GetActiveConfig on the committed mode until the real ioctl succeeds. Allow the strategy loop to retry failed test-only frames, cancel rejected rates, restore the working resource state and synchronize the requested rate on explicit config changes.
+---
+ sdm/include/private/hw_interface.h |  1 +
+ sdm/libs/core/comp_manager.cpp     |  5 +-
+ sdm/libs/core/display_builtin.cpp  | 97 +++++++++++++++++++++++++++---
+ sdm/libs/core/display_builtin.h    |  2 +
+ sdm/libs/dal/hw_device_drm.cpp     | 88 +++++++++++++++++++++++----
+ sdm/libs/dal/hw_device_drm.h       |  3 +
+ 6 files changed, 170 insertions(+), 26 deletions(-)
+
+diff --git a/sdm/include/private/hw_interface.h b/sdm/include/private/hw_interface.h
+index 3cd015cab6b441eb3098f5ce60d2baa07083db71..ae675c67d6a666bd8f820d6a0447cf7f0014f853 100644
+--- a/sdm/include/private/hw_interface.h
++++ b/sdm/include/private/hw_interface.h
+@@ -94,6 +94,7 @@ enum HWFeature {
+   kHasCwbCrop,
+   kHasDedicatedCwb,
+   kMaxSupportedCwb,
++  kFrameConfig,  // Mode used for resource allocation on the next frame.
+ };
+ 
+ // HWEventHandler - Implemented in DisplayBase and HWInterface implementation
+diff --git a/sdm/libs/core/comp_manager.cpp b/sdm/libs/core/comp_manager.cpp
+index c88009283a398743bdca3a3233da48ab5fa1a839..d11a9e0b5dbbc9be5a4b9470e17a31c58759d87e 100755
+--- a/sdm/libs/core/comp_manager.cpp
++++ b/sdm/libs/core/comp_manager.cpp
+@@ -299,9 +299,8 @@ DisplayError CompManager::ReconfigureDisplay(Handle comp_handle,
+     if (error != kErrorNone) {
+       DLOGE("Unable to Reconfigure strategy on display %d-%d.", display_comp_ctx->display_id,
+             display_comp_ctx->display_type);
+-      display_comp_ctx->strategy->Deinit();
+-      delete display_comp_ctx->strategy;
+-      display_comp_ctx->strategy = NULL;
++      // The next prepare, or a rollback to the previous config, still needs
++      // the registered strategy.
+       return error;
+     }
+   }
+diff --git a/sdm/libs/core/display_builtin.cpp b/sdm/libs/core/display_builtin.cpp
+index f40f404bb470847d884f6a37638e801ea034a4d2..362a52f419ed7e89761ce5b72da0a141d420effc 100644
+--- a/sdm/libs/core/display_builtin.cpp
++++ b/sdm/libs/core/display_builtin.cpp
+@@ -286,6 +286,13 @@ DisplayError DisplayBuiltIn::PrePrepare(LayerStack *layer_stack) {
+   }
+   error = ChangeFps();
+   lower_fps_ = disp_layer_stack_->info.lower_fps;
++  uint32_t frame = 0;
++  if (error != kErrorNone && error != kErrorNotSupported &&
++      hw_intf_->GetFeatureSupportStatus(kFrameConfig, &frame) == kErrorNone) {
++    validated_ = false;
++    needs_validate_ = true;
++    return error;
++  }
+ 
+   return kErrorNotValidated;
+ }
+@@ -324,6 +331,9 @@ DisplayError DisplayBuiltIn::Prepare(LayerStack *layer_stack) {
+   if (error == kErrorNeedsLutRegen && (ForceToneMapUpdate(layer_stack) == kErrorNone)) {
+     return kErrorNone;
+   }
++  if (error != kErrorNotValidated && error != kErrorNeedsLutRegen) {
++    return error;
++  }
+ 
+   error = HandleSPR();
+   if (error != kErrorNone) {
+@@ -332,6 +342,16 @@ DisplayError DisplayBuiltIn::Prepare(LayerStack *layer_stack) {
+ 
+   error = DisplayBase::Prepare(layer_stack);
+   if (error != kErrorNone) {
++    uint32_t frame = 0, active = 0;
++    if (hw_intf_->GetFeatureSupportStatus(kFrameConfig, &frame) == kErrorNone &&
++        hw_intf_->GetActiveConfig(&active) == kErrorNone && frame != active) {
++      DisplayError restore = RestoreActiveRefreshRate(active);
++      validated_ = false;
++      needs_validate_ = true;
++      if (restore != kErrorNone) {
++        return restore;
++      }
++    }
+     return error;
+   }
+ 
+@@ -1273,9 +1293,12 @@ DisplayError DisplayBuiltIn::SetRefreshRate(uint32_t refresh_rate, bool final_ra
+       return error;
+     }
+ 
+-    error = comp_manager_->CheckEnforceSplit(display_comp_ctx_, refresh_rate);
+-    if (error != kErrorNone) {
+-      return error;
++    uint32_t frame = 0;
++    if (hw_intf_->GetFeatureSupportStatus(kFrameConfig, &frame) != kErrorNone) {
++      error = comp_manager_->CheckEnforceSplit(display_comp_ctx_, refresh_rate);
++      if (error != kErrorNone) {
++        return error;
++      }
+     }
+   }
+ 
+@@ -1288,7 +1311,7 @@ DisplayError DisplayBuiltIn::SetRefreshRate(uint32_t refresh_rate, bool final_ra
+   current_refresh_rate_ = refresh_rate;
+   deferred_config_.MarkDirty();
+ 
+-  return ReconfigureDisplay();
++  return ReconfigureRefreshRate(false);
+ }
+ 
+ bool DisplayBuiltIn::CanLowerFps(bool idle_screen) {
+@@ -2388,8 +2411,52 @@ DisplayError DisplayBuiltIn::BuildLayerStackStats(LayerStack *layer_stack) {
+ }
+ 
+ DisplayError DisplayBuiltIn::SetActiveConfig(uint32_t index) {
++  ClientLock lock(disp_mutex_);
++  uint32_t frame = 0, active = 0;
++  if (hw_intf_->GetFeatureSupportStatus(kFrameConfig, &frame) == kErrorNone &&
++      hw_intf_->GetActiveConfig(&active) == kErrorNone && index == active && frame != active) {
++    // DisplayBase treats a request for the committed config as a no-op.
++    DisplayError error = RestoreActiveRefreshRate(active);
++    if (error != kErrorNone) {
++      return error;
++    }
++  }
+   deferred_config_.MarkDirty();
+-  return DisplayBase::SetActiveConfig(index);
++  DisplayError error = DisplayBase::SetActiveConfig(index);
++  if (error == kErrorNone && hw_intf_->GetFeatureSupportStatus(kFrameConfig, &frame) == kErrorNone) {
++    current_refresh_rate_ = active_refresh_rate_;
++  }
++  return error;
++}
++
++DisplayError DisplayBuiltIn::ReconfigureRefreshRate(bool allow_fallback) {
++  DisplayError error = ReconfigureDisplay();
++  uint32_t frame = 0, active = 0;
++  if (error == kErrorNone || hw_intf_->GetFeatureSupportStatus(kFrameConfig, &frame) != kErrorNone ||
++      hw_intf_->GetActiveConfig(&active) != kErrorNone || frame == active) {
++    return error;
++  }
++  DisplayError restore = RestoreActiveRefreshRate(active);
++  if (restore != kErrorNone) {
++    validated_ = false;
++    needs_validate_ = true;
++    return restore;
++  }
++  return allow_fallback ? kErrorNone : error;
++}
++
++DisplayError DisplayBuiltIn::RestoreActiveRefreshRate(uint32_t active) {
++  HWDisplayAttributes attributes;
++  DisplayError error = hw_intf_->GetDisplayAttributes(active, &attributes);
++  if (error == kErrorNone) {
++    error = hw_intf_->SetRefreshRate(attributes.fps);
++  }
++  if (error != kErrorNone) {
++    return error;
++  }
++  current_refresh_rate_ = attributes.fps;
++  deferred_config_.MarkDirty();
++  return ReconfigureDisplay();
+ }
+ 
+ DisplayError DisplayBuiltIn::ReconfigureDisplay() {
+@@ -2401,7 +2468,10 @@ DisplayError DisplayBuiltIn::ReconfigureDisplay() {
+ 
+   DTRACE_SCOPED();
+ 
+-  error = hw_intf_->GetActiveConfig(&active_index);
++  bool fixed_clock_video = hw_intf_->GetFeatureSupportStatus(kFrameConfig, &active_index) == kErrorNone;
++  if (!fixed_clock_video) {
++    error = hw_intf_->GetActiveConfig(&active_index);
++  }
+   if (error != kErrorNone) {
+     return error;
+   }
+@@ -2410,6 +2480,10 @@ DisplayError DisplayBuiltIn::ReconfigureDisplay() {
+   if (error != kErrorNone) {
+     return error;
+   }
++  if (fixed_clock_video) {
++    // The DAL drops a rejected commit. Let the next draw request its rate again.
++    current_refresh_rate_ = display_attributes.fps;
++  }
+ 
+   error = hw_intf_->GetMixerAttributes(&mixer_attributes);
+   if (error != kErrorNone) {
+@@ -3001,9 +3075,12 @@ DisplayError DisplayBuiltIn::ChangeFps() {
+       return error;
+     }
+ 
+-    error = comp_manager_->CheckEnforceSplit(display_comp_ctx_, refresh_rate);
+-    if (error != kErrorNone) {
+-      return error;
++    uint32_t frame = 0;
++    if (hw_intf_->GetFeatureSupportStatus(kFrameConfig, &frame) != kErrorNone) {
++      error = comp_manager_->CheckEnforceSplit(display_comp_ctx_, refresh_rate);
++      if (error != kErrorNone) {
++        return error;
++      }
+     }
+   }
+ 
+@@ -3017,7 +3094,7 @@ DisplayError DisplayBuiltIn::ChangeFps() {
+   current_refresh_rate_ = refresh_rate;
+   deferred_config_.MarkDirty();
+ 
+-  return ReconfigureDisplay();
++  return ReconfigureRefreshRate(true);
+ }
+ 
+ bool DisplayBuiltIn::IdleFallbackLowerFps(bool idle_screen) {
+diff --git a/sdm/libs/core/display_builtin.h b/sdm/libs/core/display_builtin.h
+index ea23bd1fcd95e957e31a3cbca110429217d6c19d..e97cfe3689a056ba5b70076570d63b91b691a0e8 100644
+--- a/sdm/libs/core/display_builtin.h
++++ b/sdm/libs/core/display_builtin.h
+@@ -189,6 +189,8 @@ class DisplayBuiltIn : public DisplayBase, HWEventHandler, DppsPropIntf {
+   void AppendCWBLayer(LayerStack *layer_stack);
+   uint32_t GetUpdatingAppLayersCount(LayerStack *layer_stack);
+   DisplayError ChangeFps();
++  DisplayError RestoreActiveRefreshRate(uint32_t active);
++  DisplayError ReconfigureRefreshRate(bool allow_fallback);
+   uint32_t GetUpdatingLayersCount();
+   uint32_t GetOptimalRefreshRate(bool one_updating_layer);
+   uint32_t CalculateMetaDataRefreshRate();
+diff --git a/sdm/libs/dal/hw_device_drm.cpp b/sdm/libs/dal/hw_device_drm.cpp
+index 5917ebd5a70111d808fda0d0e254e81785dbb163..d2526bb5aca792f7c92224178be0d0637b12a8d5 100644
+--- a/sdm/libs/dal/hw_device_drm.cpp
++++ b/sdm/libs/dal/hw_device_drm.cpp
+@@ -1044,6 +1044,39 @@ DisplayError HWDeviceDRM::GetActiveConfig(uint32_t *active_config) {
+   return kErrorNone;
+ }
+ 
++bool HWDeviceDRM::IsFixedClockVideo() const {
++  if (hw_panel_info_.port != kPortDSI || !hw_panel_info_.dynamic_fps ||
++      hw_panel_info_.dyn_bitclk_support || hw_panel_info_.mode != kModeVideo ||
++      switch_mode_valid_ || panel_mode_changed_) {
++    return false;
++  }
++  const auto &active = connector_info_.modes[current_mode_index_];
++  if (!active.default_bit_clk_rate || active.sub_modes.size() != 1) {
++    return false;
++  }
++  // Only a refresh change on a single fixed link/topology can reuse the
++  // committed panel and mixer configuration for the transition frame.
++  for (const auto &mode : connector_info_.modes) {
++    if (mode.default_bit_clk_rate != active.default_bit_clk_rate ||
++        mode.mode.hdisplay != active.mode.hdisplay || mode.mode.vdisplay != active.mode.vdisplay ||
++        mode.transfer_time_us != active.transfer_time_us || mode.sub_modes.size() != 1 ||
++        mode.sub_modes[0].panel_mode_caps != DRM_MODE_FLAG_VID_MODE_PANEL ||
++        mode.sub_modes[0].panel_compression_mode != active.curr_compression_mode ||
++        mode.sub_modes[0].topology != active.sub_modes[0].topology) {
++      return false;
++    }
++  }
++  return true;
++}
++
++uint32_t HWDeviceDRM::GetFrameModeIndex() const {
++  uint32_t index = current_mode_index_, submode = 0;
++  if (vrefresh_ && IsFixedClockVideo()) {
++    FindRefreshRateMode(vrefresh_, &index, &submode);
++  }
++  return index;
++}
++
+ DisplayError HWDeviceDRM::GetNumDisplayAttributes(uint32_t *count) {
+   *count = UINT32(display_attributes_.size());
+   return kErrorNone;
+@@ -1155,6 +1188,10 @@ DisplayError HWDeviceDRM::SetDisplayAttributes(uint32_t index) {
+     return kErrorParameters;
+   }
+ 
++  if (vrefresh_ && IsFixedClockVideo()) {
++    // An explicit config supersedes an autonomous refresh queued for this frame.
++    vrefresh_ = 0;
++  }
+   SetDisplaySwitchMode(index);
+   PopulateHWPanelInfo();
+   UpdateMixerAttributes();
+@@ -1405,7 +1442,7 @@ void HWDeviceDRM::SetupAtomic(Fence::ScopedRef &scoped_ref, HWLayersInfo *hw_lay
+   uint32_t hw_layer_count = UINT32(hw_layers_info->hw_layers.size());
+   HWQosData &qos_data = hw_layers_info->qos_data;
+   DRMSecurityLevel crtc_security_level = DRMSecurityLevel::SECURE_NON_SECURE;
+-  uint32_t index = current_mode_index_;
++  uint32_t index = GetFrameModeIndex();
+   sde_drm::DRMModeInfo current_mode = connector_info_.modes[index];
+ 
+   solid_fills_.clear();
+@@ -1628,9 +1665,11 @@ void HWDeviceDRM::SetupAtomic(Fence::ScopedRef &scoped_ref, HWLayersInfo *hw_lay
+   if (update_config) {
+     SetSolidfillStages();
+     ApplyNoiseLayerConfig();
+-    SetQOSData(qos_data);
+     drm_atomic_intf_->Perform(DRMOps::CRTC_SET_SECURITY_LEVEL, token_.crtc_id, crtc_security_level);
+   }
++  if (update_config || index != current_mode_index_) {
++    SetQOSData(qos_data);
++  }
+ 
+   if (hw_layers_info->hw_avr_info.update) {
+     sde_drm::DRMQsyncMode mode = sde_drm::DRMQsyncMode::NONE;
+@@ -1696,7 +1735,7 @@ void HWDeviceDRM::SetupAtomic(Fence::ScopedRef &scoped_ref, HWLayersInfo *hw_lay
+            qos_data.rot_prefill_bw_bps / 1000.f, qos_data.rot_clock_hz);
+ 
+   // Set refresh rate
+-  if (vrefresh_) {
++  if (vrefresh_ && !IsFixedClockVideo()) {
+     for (uint32_t mode_index = 0; mode_index < connector_info_.modes.size(); mode_index++) {
+       if ((current_mode.mode.vdisplay == connector_info_.modes[mode_index].mode.vdisplay) &&
+           (current_mode.mode.hdisplay == connector_info_.modes[mode_index].mode.hdisplay) &&
+@@ -1843,7 +1882,9 @@ DisplayError HWDeviceDRM::Validate(HWLayersInfo *hw_layers_info) {
+   if (ret) {
+     DLOGE("failed with error %d for %s", ret, device_name_);
+     DumpHWLayers(hw_layers_info);
+-    vrefresh_ = 0;
++    if (GetFrameModeIndex() == current_mode_index_) {
++      vrefresh_ = 0;
++    }
+     panel_mode_changed_ = 0;
+     seamless_mode_switch_ = false;
+     panel_compression_changed_ = 0;
+@@ -1931,7 +1972,7 @@ DisplayError HWDeviceDRM::AtomicCommit(HWLayersInfo *hw_layers_info) {
+   bool sync_commit = synchronous_commit_ || first_cycle_;
+ 
+   if (hw_layers_info->elapse_timestamp > 0 || hw_layers_info->expected_present_time > 0) {
+-    uint64_t vsync_period = display_attributes_[current_mode_index_].vsync_period_ns;
++    uint64_t vsync_period = display_attributes_[GetFrameModeIndex()].vsync_period_ns;
+     uint64_t expected_present_time = hw_layers_info->expected_present_time > 0 ?
+                                      hw_layers_info->expected_present_time - vsync_period : 0;
+     uint64_t future_timestamp = std::max(hw_layers_info->elapse_timestamp, expected_present_time);
+@@ -1977,7 +2018,11 @@ DisplayError HWDeviceDRM::AtomicCommit(HWLayersInfo *hw_layers_info) {
+ 
+   hw_layers_info->sync_handle = release_fence;
+ 
+-  if (vrefresh_) {
++  uint32_t frame_index = GetFrameModeIndex();
++  if (frame_index != current_mode_index_) {
++    current_mode_index_ = frame_index;
++    vrefresh_ = 0;
++  } else if (vrefresh_) {
+     // Update current mode index if refresh rate is changed
+     drmModeModeInfo current_mode = connector_info_.modes[current_mode_index_].mode;
+     for (uint32_t mode_index = 0; mode_index < connector_info_.modes.size(); mode_index++) {
+@@ -2329,8 +2374,20 @@ DisplayError HWDeviceDRM::SetRefreshRate(uint32_t refresh_rate) {
+     return kErrorNotSupported;
+   }
+ 
+-  // Check if requested refresh rate is valid
+-  sde_drm::DRMModeInfo current_mode = connector_info_.modes[current_mode_index_];
++  uint32_t index = 0, submode = 0;
++  if (!FindRefreshRateMode(refresh_rate, &index, &submode)) {
++    return kErrorNotSupported;
++  }
++  auto &mode = connector_info_.modes[index];
++  mode.curr_submode_index = submode;
++  vrefresh_ = index == current_mode_index_ && IsFixedClockVideo() ? 0 : refresh_rate;
++  DLOGV_IF(kTagDriverConfig, "Set refresh rate to %d", refresh_rate);
++  return kErrorNone;
++}
++
++bool HWDeviceDRM::FindRefreshRateMode(uint32_t refresh_rate, uint32_t *index,
++                                      uint32_t *submode) const {
++  const auto &current_mode = connector_info_.modes[current_mode_index_];
+   for (uint32_t mode_index = 0; mode_index < connector_info_.modes.size(); mode_index++) {
+     if ((current_mode.mode.vdisplay == connector_info_.modes[mode_index].mode.vdisplay) &&
+         (current_mode.mode.hdisplay == connector_info_.modes[mode_index].mode.hdisplay) &&
+@@ -2340,15 +2397,14 @@ DisplayError HWDeviceDRM::SetRefreshRate(uint32_t refresh_rate) {
+            connector_info_.modes[mode_index].sub_modes.size(); submode_idx++) {
+         sde_drm::DRMSubModeInfo sub_mode = connector_info_.modes[mode_index].sub_modes[submode_idx];
+         if (sub_mode.panel_compression_mode == current_mode.curr_compression_mode) {
+-          connector_info_.modes[mode_index].curr_submode_index = submode_idx;
+-          vrefresh_ = refresh_rate;
+-          DLOGV_IF(kTagDriverConfig, "Set refresh rate to %d", refresh_rate);
+-          return kErrorNone;
++          *index = mode_index;
++          *submode = submode_idx;
++          return true;
+         }
+       }
+     }
+   }
+-  return kErrorNotSupported;
++  return false;
+ }
+ 
+ 
+@@ -3346,6 +3402,12 @@ DisplayError HWDeviceDRM::GetFeatureSupportStatus(const HWFeature feature, uint3
+     case kMaxSupportedCwb:
+       *status = max_cwb_;
+       break;
++    case kFrameConfig:
++      if (!IsFixedClockVideo()) {
++        return kErrorNotSupported;
++      }
++      *status = GetFrameModeIndex();
++      break;
+     default:
+       DLOGW("Unable to get status of feature : %d", feature);
+       error = kErrorParameters;
+diff --git a/sdm/libs/dal/hw_device_drm.h b/sdm/libs/dal/hw_device_drm.h
+index c81dcb7f29d3f29840d61a6a1516596f3540516a..28d6b5fa3ec58b5106ece07edc6aeaf6209c7ff2 100644
+--- a/sdm/libs/dal/hw_device_drm.h
++++ b/sdm/libs/dal/hw_device_drm.h
+@@ -111,6 +111,7 @@ class HWDeviceDRM : public HWInterface {
+   virtual DisplayError Deinit();
+   void GetDRMDisplayToken(sde_drm::DRMDisplayToken *token) const;
+   bool IsPrimaryDisplay() const { return hw_panel_info_.is_primary_panel; }
++  uint32_t GetFrameModeIndex() const;
+   virtual PanelFeaturePropertyIntf *GetPanelFeaturePropertyIntf() { return nullptr; }
+   virtual DisplayError GetPanelBrightnessBasePath(std::string *base_path) const {
+     return kErrorNotSupported;
+@@ -311,6 +312,8 @@ class HWDeviceDRM : public HWInterface {
+ 
+  protected:
+   void SetDisplaySwitchMode(uint32_t index);
++  bool IsFixedClockVideo() const;
++  bool FindRefreshRateMode(uint32_t fps, uint32_t *index, uint32_t *submode) const;
+   bool IsSeamlessTransition() {
+     return (hw_panel_info_.dynamic_fps && (vrefresh_ || seamless_mode_switch_)) ||
+      panel_mode_changed_ || bit_clk_rate_;
+-- 
+2.56.1
+

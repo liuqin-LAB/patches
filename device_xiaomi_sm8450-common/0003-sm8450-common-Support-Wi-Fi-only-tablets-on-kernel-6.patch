@@ -1,0 +1,733 @@
+From 6b59b4b59045fa5ec335985778197a8c9d0bf7a3 Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 00:35:35 +0800
+Subject: [PATCH 3/4] sm8450-common: Support Wi-Fi-only tablets on kernel 6.6
+
+Retain the 64-bit-only product, AIDL Bluetooth audio and current mapper declarations. Derive the tablet manifest from the 6.6 manifest while excluding cellular and secure-element services.
+
+Source-commit: 486c6abb90fd1e73ebdf81cd737476a4e1d2a478
+---
+ BoardConfigCommon.mk                  |  19 ++
+ common.mk                             |  77 +++++--
+ properties/system.prop                |   6 -
+ properties/system_ext.prop            |   5 -
+ properties/system_ext_telephony.prop  |   6 +
+ properties/system_telephony.prop      |   5 +
+ properties/vendor.prop                |  26 ---
+ properties/vendor_telephony.prop      |  25 +++
+ rootdir/etc/init.xiaomi_sm8450.loc.rc |   2 +
+ rootdir/etc/init.xiaomi_sm8450.rc     |   3 -
+ vintf/manifest_tablet.xml             | 288 ++++++++++++++++++++++++++
+ 11 files changed, 400 insertions(+), 62 deletions(-)
+ create mode 100644 properties/system_ext_telephony.prop
+ create mode 100644 properties/system_telephony.prop
+ create mode 100644 properties/vendor_telephony.prop
+ create mode 100644 rootdir/etc/init.xiaomi_sm8450.loc.rc
+ create mode 100644 vintf/manifest_tablet.xml
+
+diff --git a/BoardConfigCommon.mk b/BoardConfigCommon.mk
+index 6258ace4766d84e76218479bc35767d71616b5d6..13f60aaac95a17037f6c1f23e3e580c53dc6657d 100644
+--- a/BoardConfigCommon.mk
++++ b/BoardConfigCommon.mk
+@@ -45,7 +45,9 @@ TARGET_NO_BOOTLOADER := true
+ TARGET_FS_CONFIG_GEN := $(COMMON_PATH)/configs/config.fs
+ 
+ # GPS
++ifneq ($(TARGET_IS_TABLET),true)
+ BOARD_VENDOR_QCOM_GPS_LOC_API_HARDWARE := default
++endif
+ 
+ # Graphics
+ TARGET_USES_VULKAN := true
+@@ -139,6 +141,12 @@ TARGET_SYSTEM_PROP += $(COMMON_PATH)/properties/system.prop
+ TARGET_SYSTEM_EXT_PROP += $(COMMON_PATH)/properties/system_ext.prop
+ TARGET_VENDOR_PROP += $(COMMON_PATH)/properties/vendor.prop
+ 
++ifneq ($(TARGET_IS_TABLET),true)
++TARGET_SYSTEM_PROP += $(COMMON_PATH)/properties/system_telephony.prop
++TARGET_SYSTEM_EXT_PROP += $(COMMON_PATH)/properties/system_ext_telephony.prop
++TARGET_VENDOR_PROP += $(COMMON_PATH)/properties/vendor_telephony.prop
++endif
++
+ # Recovery
+ TARGET_RECOVERY_FSTAB := $(COMMON_PATH)/rootdir/etc/recovery.fstab
+ TARGET_RECOVERY_PIXEL_FORMAT := RGBX_8888
+@@ -147,7 +155,11 @@ TARGET_USERIMAGES_USE_F2FS := true
+ BOARD_EXCLUDE_KERNEL_FROM_RECOVERY_IMAGE := true
+ 
+ # RIL
++ifeq ($(TARGET_IS_TABLET),true)
++ENABLE_VENDOR_RIL_SERVICE := false
++else
+ ENABLE_VENDOR_RIL_SERVICE := true
++endif
+ 
+ # Sepolicy
+ include device/qcom/sepolicy_vndr/SEPolicy.mk
+@@ -159,6 +171,12 @@ BOARD_VENDOR_SEPOLICY_DIRS += $(COMMON_PATH)/sepolicy/vendor
+ # VINTF
+ DEVICE_MATRIX_FILE := hardware/qcom-caf/common/compatibility_matrix.xml
+ 
++ifeq ($(TARGET_IS_TABLET),true)
++DEVICE_MANIFEST_SKUS := cape
++DEVICE_MANIFEST_CAPE_FILES := \
++    $(COMMON_PATH)/vintf/manifest_tablet.xml \
++    $(COMMON_PATH)/vintf/manifest_xiaomi.xml
++else
+ DEVICE_MANIFEST_SKUS := taro diwali cape ukee
+ $(foreach sku, $(call to-upper, $(DEVICE_MANIFEST_SKUS)), \
+     $(eval DEVICE_MANIFEST_$(sku)_FILES := \
+@@ -166,6 +184,7 @@ $(foreach sku, $(call to-upper, $(DEVICE_MANIFEST_SKUS)), \
+         $(COMMON_PATH)/vintf/manifest_xiaomi.xml \
+         $(if $(TARGET_NFC_SUPPORTED_SKUS),$(COMMON_PATH)/vintf/manifest_no_nfc.xml,) \
+     ))
++endif
+ 
+ ifneq ($(TARGET_NFC_SUPPORTED_SKUS),)
+ ODM_MANIFEST_SKUS += $(TARGET_NFC_SUPPORTED_SKUS)
+diff --git a/common.mk b/common.mk
+index 35b1d82d3e6b8eaaf4090c4f1dda9dbf5547ef3c..4d47b7818782640140c1396fdd8b2665dc11f392 100644
+--- a/common.mk
++++ b/common.mk
+@@ -7,7 +7,11 @@
+ # Inherit from those products. Most specific first.
+ $(call inherit-product, $(SRC_TARGET_DIR)/product/core_64_bit_only.mk)
+ TARGET_SUPPORTS_OMX_SERVICE := false
++ifeq ($(TARGET_IS_TABLET),true)
++$(call inherit-product, $(SRC_TARGET_DIR)/product/full_base.mk)
++else
+ $(call inherit-product, $(SRC_TARGET_DIR)/product/full_base_telephony.mk)
++endif
+ 
+ # Add common definitions for Qualcomm
+ $(call inherit-product, hardware/qcom-caf/common/common.mk)
+@@ -183,6 +187,7 @@ PRODUCT_COPY_FILES += \
+     $(LOCAL_PATH)/rootdir/etc/fstab.qcom:$(TARGET_COPY_OUT_VENDOR_RAMDISK)/first_stage_ramdisk/fstab.qcom
+ 
+ # GPS
++ifneq ($(TARGET_IS_TABLET),true)
+ PRODUCT_PACKAGES += \
+     android.hardware.gnss@2.1-impl-qti:64 \
+     android.hardware.gnss-aidl-impl-qti:64 \
+@@ -210,6 +215,7 @@ $(call soong_config_set, qtilocation, feature_nhz, false)
+ 
+ PRODUCT_COPY_FILES += \
+     frameworks/native/data/etc/android.hardware.location.gps.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.location.gps.xml
++endif
+ 
+ # Graphics
+ PRODUCT_COPY_FILES += \
+@@ -234,17 +240,21 @@ PRODUCT_PACKAGES += \
+     IFAAService
+ 
+ # IPACM
++ifneq ($(TARGET_IS_TABLET),true)
+ PRODUCT_PACKAGES += \
+     ipacm \
+     IPACM_cfg.xml \
+     IPACM_Filter_cfg.xml
++endif
+ 
+ # IR
++ifneq ($(TARGET_IS_TABLET),true)
+ PRODUCT_PACKAGES += \
+     android.hardware.ir-service.lineage
+ 
+ PRODUCT_COPY_FILES += \
+     frameworks/native/data/etc/android.hardware.consumerir.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.consumerir.xml
++endif
+ 
+ # Keylayout
+ PRODUCT_COPY_FILES += \
+@@ -267,6 +277,7 @@ PRODUCT_COPY_FILES += \
+     frameworks/native/data/etc/android.software.ipsec_tunnels.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.ipsec_tunnels.xml
+ 
+ # NFC / Secure Element
++ifneq ($(TARGET_IS_TABLET),true)
+ PRODUCT_PACKAGES += \
+     android.hardware.nfc-service.nxp \
+     com.android.nfc_extras
+@@ -291,22 +302,28 @@ $(foreach sku_out, $(TARGET_COPY_OUT_NFC_SKU_PERMISSIONS), \
+         frameworks/native/data/etc/android.hardware.se.omapi.ese.xml:$(sku_out)/android.hardware.se.omapi.ese.xml \
+         frameworks/native/data/etc/com.android.nfc_extras.xml:$(sku_out)/com.android.nfc_extras.xml \
+         frameworks/native/data/etc/com.nxp.mifare.xml:$(sku_out)/com.nxp.mifare.xml))
++endif
+ 
+ # Overlays
+ PRODUCT_PACKAGES += \
+-    CarrierConfigResCommon \
+     FrameworksResCommon \
++    FrameworksResTarget \
++    FrameworksResXiaomi \
++    SettingsResXiaomi
++
++PRODUCT_PACKAGES += \
++    LineageResXiaomi \
++    SettingsProviderResXiaomi \
+     SettingsResCommon \
+     SystemUIResCommon \
+-    TelephonyResCommon \
+     WifiResCommon
+ 
++# Telephony-only overlays
++ifneq ($(TARGET_IS_TABLET),true)
+ PRODUCT_PACKAGES += \
+-    FrameworksResTarget \
+-    FrameworksResXiaomi \
+-    LineageResXiaomi \
+-    SettingsProviderResXiaomi \
+-    SettingsResXiaomi
++    CarrierConfigResCommon \
++    TelephonyResCommon
++endif
+ 
+ PRODUCT_PACKAGES += \
+     NcmTetheringOverlay
+@@ -345,25 +362,28 @@ $(call soong_config_set,rmnetctl,old_rmnet_data,true)
+ PRODUCT_PACKAGES += \
+     android.hardware.sensors-service.xiaomi-multihal
+ 
++ifneq ($(TARGET_IS_TABLET),true)
+ PRODUCT_PACKAGES += \
+     sensors.xiaomi.v2:64
+ 
+-PRODUCT_PACKAGES += \
+-    sensor-notifier
+-
+ PRODUCT_COPY_FILES += \
+     $(LOCAL_PATH)/sensors/hals.conf:$(TARGET_COPY_OUT_ODM)/etc/sensors/hals.conf
++endif
+ 
++ifneq ($(TARGET_IS_TABLET),true)
++PRODUCT_PACKAGES += \
++    sensor-notifier
++endif
++
++ifeq ($(TARGET_IS_TABLET),true)
++sm8450_sensor_permissions := accelerometer gyroscope light stepcounter stepdetector
++else
++sm8450_sensor_permissions := accelerometer compass gyroscope light proximity stepcounter stepdetector
++endif
+ $(foreach sku, taro diwali cape ukee, \
+-    $(eval PRODUCT_COPY_FILES += \
+-        frameworks/native/data/etc/android.hardware.sensor.accelerometer.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/sku_$(sku)/android.hardware.sensor.accelerometer.xml \
+-        frameworks/native/data/etc/android.hardware.sensor.compass.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/sku_$(sku)/android.hardware.sensor.compass.xml \
+-        frameworks/native/data/etc/android.hardware.sensor.gyroscope.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/sku_$(sku)/android.hardware.sensor.gyroscope.xml \
+-        frameworks/native/data/etc/android.hardware.sensor.light.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/sku_$(sku)/android.hardware.sensor.light.xml \
+-        frameworks/native/data/etc/android.hardware.sensor.proximity.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/sku_$(sku)/android.hardware.sensor.proximity.xml \
+-        frameworks/native/data/etc/android.hardware.sensor.stepcounter.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/sku_$(sku)/android.hardware.sensor.stepcounter.xml \
+-        frameworks/native/data/etc/android.hardware.sensor.stepdetector.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/sku_$(sku)/android.hardware.sensor.stepdetector.xml \
+-    ))
++    $(foreach sensor, $(sm8450_sensor_permissions), \
++        $(eval PRODUCT_COPY_FILES += \
++            frameworks/native/data/etc/android.hardware.sensor.$(sensor).xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/sku_$(sku)/android.hardware.sensor.$(sensor).xml)))
+ 
+ # Soong namespaces
+ PRODUCT_SOONG_NAMESPACES += \
+@@ -371,6 +391,7 @@ PRODUCT_SOONG_NAMESPACES += \
+     hardware/xiaomi
+ 
+ # Telephony
++ifneq ($(TARGET_IS_TABLET),true)
+ PRODUCT_PACKAGES += \
+     extphonelib \
+     extphonelib-product \
+@@ -399,7 +420,10 @@ PRODUCT_BOOT_JARS += \
+ PRODUCT_COPY_FILES += \
+     frameworks/native/data/etc/android.hardware.telephony.cdma.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.telephony.cdma.xml \
+     frameworks/native/data/etc/android.hardware.telephony.gsm.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.telephony.gsm.xml \
+-    frameworks/native/data/etc/android.hardware.telephony.ims.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.telephony.ims.xml \
++    frameworks/native/data/etc/android.hardware.telephony.ims.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.telephony.ims.xml
++endif
++
++PRODUCT_COPY_FILES += \
+     frameworks/native/data/etc/android.software.sip.voip.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.sip.voip.xml
+ 
+ # Thermal
+@@ -450,8 +474,15 @@ PRODUCT_PACKAGES += \
+ PRODUCT_COPY_FILES += \
+     $(LOCAL_PATH)/rootdir/etc/init.qcom.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.qcom.rc \
+     $(LOCAL_PATH)/rootdir/etc/init.qti.kernel.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.qti.kernel.rc \
+-    $(LOCAL_PATH)/rootdir/etc/init.target.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.target.rc \
+-    $(LOCAL_PATH)/rootdir/etc/init.xiaomi_sm8450.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.xiaomi_sm8450.rc \
++    $(LOCAL_PATH)/rootdir/etc/init.target.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.target.rc
++
++PRODUCT_COPY_FILES += \
++    $(LOCAL_PATH)/rootdir/etc/init.xiaomi_sm8450.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.xiaomi_sm8450.rc
++
++ifneq ($(TARGET_IS_TABLET),true)
++PRODUCT_COPY_FILES += \
++    $(LOCAL_PATH)/rootdir/etc/init.xiaomi_sm8450.loc.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.xiaomi_sm8450.loc.rc
++endif
+ 
+ PRODUCT_COPY_FILES += \
+     $(LOCAL_PATH)/rootdir/bin/init.class_main.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.class_main.sh \
+@@ -471,11 +502,13 @@ PRODUCT_COPY_FILES += \
+     frameworks/native/data/etc/android.software.verified_boot.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.verified_boot.xml
+ 
+ # Vibrator
++ifneq ($(TARGET_IS_TABLET),true)
+ PRODUCT_PACKAGES += \
+     vendor.qti.hardware.vibrator.service
+ 
+ PRODUCT_COPY_FILES += \
+     vendor/qcom/opensource/vibrator/excluded-input-devices.xml:$(TARGET_COPY_OUT_VENDOR)/etc/excluded-input-devices.xml
++endif
+ 
+ # WiFi
+ PRODUCT_PACKAGES += \
+diff --git a/properties/system.prop b/properties/system.prop
+index b633e7f2882ae04d26aa956fa8d70f5470da07c4..9f11d1b831778d9fe05c569adbaaed131edf6eb7 100644
+--- a/properties/system.prop
++++ b/properties/system.prop
+@@ -1,15 +1,9 @@
+-# CNE
+-persist.vendor.cne.feature=1
+-
+ # Media
+ media.stagefright.thumbnail.prefer_hw_codecs=true
+ 
+ # QTI
+ ro.vendor.qti.va_aosp.support=1
+ 
+-# Radio
+-ril.subscription.types=NV,RUIM
+-
+ # Sensors
+ persist.vendor.sensors.enable.mag_filter=true
+ 
+diff --git a/properties/system_ext.prop b/properties/system_ext.prop
+index 29e7394f4b9528b015bd064699ecb8c0a3123790..62d4a252ca55f9a8078df5d8e7c78c2f89f1a6be 100644
+--- a/properties/system_ext.prop
++++ b/properties/system_ext.prop
+@@ -21,13 +21,8 @@ bluetooth.profile.opp.enabled=true
+ bluetooth.profile.pan.nap.enabled=true
+ bluetooth.profile.pan.panu.enabled=true
+ bluetooth.profile.pbap.server.enabled=true
+-bluetooth.profile.pbap.sim.enabled=true
+-bluetooth.profile.sap.server.enabled=true
+ persist.bluetooth.leaudio.allow.multiple.context=false
+ persist.bluetooth.leaudio.bypass_allow_list=true
+ persist.bluetooth.leaudio.notify.idle.during.call=true
+ persist.bluetooth.leaudio_offload.disabled=false
+ ro.bluetooth.leaudio_offload.supported=true
+-
+-# DPM
+-persist.vendor.dpm.feature=11
+diff --git a/properties/system_ext_telephony.prop b/properties/system_ext_telephony.prop
+new file mode 100644
+index 0000000000000000000000000000000000000000..0e981b31d904455edac76d7ef8f29c4cbacea192
+--- /dev/null
++++ b/properties/system_ext_telephony.prop
+@@ -0,0 +1,6 @@
++# Bluetooth telephony profiles
++bluetooth.profile.pbap.sim.enabled=true
++bluetooth.profile.sap.server.enabled=true
++
++# DPM
++persist.vendor.dpm.feature=11
+diff --git a/properties/system_telephony.prop b/properties/system_telephony.prop
+new file mode 100644
+index 0000000000000000000000000000000000000000..c8fdc6f17b455d99737604664483246d7149fda9
+--- /dev/null
++++ b/properties/system_telephony.prop
+@@ -0,0 +1,5 @@
++# CNE
++persist.vendor.cne.feature=1
++
++# Radio
++ril.subscription.types=NV,RUIM
+diff --git a/properties/vendor.prop b/properties/vendor.prop
+index 753a7a7ea6008489792d2c7601e3d1a0bfae9a17..63e4f119b43ecdde3b087492ffbedd9b6732214e 100644
+--- a/properties/vendor.prop
++++ b/properties/vendor.prop
+@@ -95,11 +95,6 @@ vendor.display.enable_rounded_corner=1
+ vendor.display.use_smooth_motion=1
+ vendor.display.vds_allow_hwc=0
+ 
+-# DPM
+-persist.vendor.dpm.vndr.feature=1
+-persist.vendor.dpm.vndr.halservice.enable=1
+-persist.vendor.dpm.vndr.idletimer.mode=default
+-
+ # DRM
+ drm.service.enabled=true
+ 
+@@ -191,27 +186,6 @@ media.c2.hal.selection=aidl
+ # Perf
+ ro.vendor.extension_library=libqti-perfd-client.so
+ 
+-# Radio
+-persist.dbg.volte_avail_ovr=1
+-persist.dbg.vt_avail_ovr=1
+-persist.dbg.wfc_avail_ovr=1
+-persist.radio.multisim.config=dsds
+-persist.vendor.data.mode=concurrent
+-persist.vendor.radio.apm_sim_not_pwdn=1
+-persist.vendor.radio.custom_ecc=1
+-persist.vendor.radio.dynamic_sar=1
+-persist.vendor.radio.ecc_cloud=true
+-persist.vendor.radio.enableadvancedscan=true
+-persist.vendor.radio.procedure_bytes=SKIP
+-persist.vendor.radio.sib16_support=1
+-ro.telephony.default_network=26,26
+-ro.vendor.radio.build_profile=v-stable
+-telephony.active_modems.max_count=2
+-telephony.lteOnCdmaDevice=1
+-
+-# RCS
+-persist.vendor.rcs.singlereg.feature=1
+-
+ # Sensors
+ ro.vendor.sensors.xiaomi.double_tap=true
+ ro.vendor.sensors.xiaomi.single_tap=true
+diff --git a/properties/vendor_telephony.prop b/properties/vendor_telephony.prop
+new file mode 100644
+index 0000000000000000000000000000000000000000..0f013803e9f9cc80218b9ac7a954e3ab664c718f
+--- /dev/null
++++ b/properties/vendor_telephony.prop
+@@ -0,0 +1,25 @@
++# DPM
++persist.vendor.dpm.vndr.feature=1
++persist.vendor.dpm.vndr.halservice.enable=1
++persist.vendor.dpm.vndr.idletimer.mode=default
++
++# Radio
++persist.dbg.volte_avail_ovr=1
++persist.dbg.vt_avail_ovr=1
++persist.dbg.wfc_avail_ovr=1
++persist.radio.multisim.config=dsds
++persist.vendor.data.mode=concurrent
++persist.vendor.radio.apm_sim_not_pwdn=1
++persist.vendor.radio.custom_ecc=1
++persist.vendor.radio.dynamic_sar=1
++persist.vendor.radio.ecc_cloud=true
++persist.vendor.radio.enableadvancedscan=true
++persist.vendor.radio.procedure_bytes=SKIP
++persist.vendor.radio.sib16_support=1
++ro.telephony.default_network=26,26
++ro.vendor.radio.build_profile=v-stable
++telephony.active_modems.max_count=2
++telephony.lteOnCdmaDevice=1
++
++# RCS
++persist.vendor.rcs.singlereg.feature=1
+diff --git a/rootdir/etc/init.xiaomi_sm8450.loc.rc b/rootdir/etc/init.xiaomi_sm8450.loc.rc
+new file mode 100644
+index 0000000000000000000000000000000000000000..fab3d9a422e76c08452840257210986ffeb8f092
+--- /dev/null
++++ b/rootdir/etc/init.xiaomi_sm8450.loc.rc
+@@ -0,0 +1,2 @@
++on property:persist.sys.xtra-daemon.enabled=*
++    restart loc_launcher
+diff --git a/rootdir/etc/init.xiaomi_sm8450.rc b/rootdir/etc/init.xiaomi_sm8450.rc
+index 58a0b28ad0eb366ea30c4316049a1dfaafca2635..de046435c1c0b34be8c5a6dfcb2598fe8164248f 100644
+--- a/rootdir/etc/init.xiaomi_sm8450.rc
++++ b/rootdir/etc/init.xiaomi_sm8450.rc
+@@ -98,9 +98,6 @@ on property:sys.boot_completed=1
+     # Set thermal mode to mgame
+     write /sys/devices/virtual/thermal/thermal_message/sconfig 20
+ 
+-on property:persist.sys.xtra-daemon.enabled=*
+-    restart loc_launcher
+-
+ service vendor.nv_mac /vendor/bin/nv_mac
+     class late_start
+     user system
+diff --git a/vintf/manifest_tablet.xml b/vintf/manifest_tablet.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..0362cb77f3155541174906045b24cfee9faa45ef
+--- /dev/null
++++ b/vintf/manifest_tablet.xml
+@@ -0,0 +1,288 @@
++<!-- Copyright (c)  2019-2021 The Linux Foundation. All rights reserved.
++
++Redistribution and use in source and binary forms, with or without
++modification, are permitted provided that the following conditions are
++met:
++    * Redistributions of source code must retain the above copyright
++      notice, this list of conditions and the following disclaimer.
++    * Redistributions in binary form must reproduce the above
++      copyright notice, this list of conditions and the following
++      disclaimer in the documentation and/or other materials provided
++      with the distribution.
++    * Neither the name of The Linux Foundation nor the names of its
++      contributors may be used to endorse or promote products derived
++      from this software without specific prior written permission.
++
++THIS SOFTWARE IS PROVIDED "AS IS" AND ANY EXPRESS OR IMPLIED
++WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
++MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT
++ARE DISCLAIMED.  IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS
++BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
++CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
++SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR
++BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
++WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
++OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN
++IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++-->
++<manifest version="1.0" type="device" target-level="7">
++    <hal format="hidl">
++        <name>android.hardware.graphics.mapper</name>
++        <transport arch="64">passthrough</transport>
++        <version>4.0</version>
++        <interface>
++            <name>IMapper</name>
++            <instance>default</instance>
++        </interface>
++    </hal>
++    <hal format="hidl">
++        <name>vendor.qti.hardware.display.mapper</name>
++        <transport arch="64">passthrough</transport>
++        <version>4.0</version>
++        <interface>
++            <name>IQtiMapper</name>
++            <instance>default</instance>
++        </interface>
++    </hal>
++    <hal format="hidl">
++        <name>vendor.qti.hardware.capabilityconfigstore</name>
++        <transport>hwbinder</transport>
++        <version>1.0</version>
++        <interface>
++            <name>ICapabilityConfigStore</name>
++            <instance>default</instance>
++        </interface>
++    </hal>
++    <hal format="aidl">
++        <name>android.hardware.audio.core</name>
++        <version>4</version>
++        <fqname>IModule/bluetooth</fqname>
++    </hal>
++    <hal format="aidl">
++        <name>vendor.qti.hardware.wifidisplaysession_aidl</name>
++        <fqname>IWifiDisplaySession/default</fqname>
++        <fqname>IWifiDisplaySessionAudioTrack/default</fqname>
++        <fqname>IWifiDisplaySessionImageTrack/default</fqname>
++        <fqname>IWifiDisplaySessionVideoTrack/default</fqname>
++    </hal>
++    <hal format="hidl">
++        <name>android.hardware.keymaster</name>
++        <transport>hwbinder</transport>
++        <fqname>@4.1::IKeymasterDevice/default</fqname>
++    </hal>
++    <hal format="hidl">
++       <name>android.hardware.gatekeeper</name>
++       <transport>hwbinder</transport>
++       <impl level="generic"></impl>
++       <version>1.0</version>
++       <interface>
++           <name>IGatekeeper</name>
++           <instance>default</instance>
++       </interface>
++    </hal>
++    <hal format="hidl">
++        <name>vendor.qti.hardware.qseecom</name>
++        <transport>hwbinder</transport>
++        <version>1.0</version>
++        <interface>
++            <name>IQSEECom</name>
++            <instance>default</instance>
++        </interface>
++    </hal>
++    <hal format="hidl">
++        <name>vendor.qti.hardware.qteeconnector</name>
++        <transport>hwbinder</transport>
++        <version>1.0</version>
++        <interface>
++            <name>IAppConnector</name>
++            <instance>default</instance>
++        </interface>
++        <interface>
++            <name>IGPAppConnector</name>
++            <instance>default</instance>
++        </interface>
++    </hal>
++    <hal format="hidl">
++        <name>vendor.qti.hardware.sensorscalibrate</name>
++        <transport>hwbinder</transport>
++        <version>1.0</version>
++        <interface>
++            <name>ISensorsCalibrate</name>
++            <instance>default</instance>
++        </interface>
++    </hal>
++
++
++
++
++
++
++    <hal format="hidl">
++        <name>vendor.qti.hardware.radio.lpa</name>
++        <transport>hwbinder</transport>
++        <version>1.2</version>
++        <interface>
++            <name>IUimLpa</name>
++            <instance>UimLpa0</instance>
++            <instance>UimLpa1</instance>
++        </interface>
++    </hal>
++
++    <hal format="hidl">
++        <name>vendor.qti.hardware.radio.uim</name>
++        <transport>hwbinder</transport>
++        <version>1.2</version>
++        <interface>
++            <name>IUim</name>
++            <instance>Uim0</instance>
++            <instance>Uim1</instance>
++        </interface>
++    </hal>
++
++
++
++   <!-- IMS RTP Service -->
++   <!-- IMS UCE Service -->
++   <hal format="hidl">
++       <name>com.qualcomm.qti.uceservice</name>
++       <transport>hwbinder</transport>
++       <version>2.3</version>
++       <interface>
++         <name>IUceService</name>
++         <instance>com.qualcomm.qti.uceservice</instance>
++       </interface>
++   </hal>
++   <!-- IMS callinfo Service -->
++   <hal format="hidl">
++       <name>vendor.qti.ims.callinfo</name>
++       <transport>hwbinder</transport>
++       <version>1.0</version>
++       <interface>
++         <name>IService</name>
++         <instance>default</instance>
++       </interface>
++   </hal>
++   <!-- IMS CM Service -->
++   <hal format="hidl">
++       <name>com.qualcomm.qti.imscmservice</name>
++       <transport>hwbinder</transport>
++       <version>2.2</version>
++       <interface>
++         <name>IImsCmService</name>
++         <instance>qti.ims.connectionmanagerservice</instance>
++       </interface>
++   </hal>
++   <hal format="hidl">
++       <name>vendor.qti.ims.factory</name>
++       <transport>hwbinder</transport>
++       <version>1.1</version>
++       <version>2.2</version>
++       <interface>
++         <name>IImsFactory</name>
++         <instance>default</instance>
++       </interface>
++   </hal>
++       <hal format="hidl">
++        <name>vendor.qti.hardware.secureprocessor.device</name>
++        <transport>hwbinder</transport>
++        <version>1.0</version>
++        <interface>
++            <name>ISecureProcessor</name>
++            <instance>qti-tee</instance>
++        </interface>
++    </hal>
++    <hal format="hidl">
++        <name>android.hardware.bluetooth</name>
++        <transport>hwbinder</transport>
++        <version>1.0</version>
++        <interface>
++            <name>IBluetoothHci</name>
++            <instance>default</instance>
++        </interface>
++    </hal>
++    <hal format="hidl">
++        <name>vendor.qti.hardware.bluetooth_audio</name>
++        <transport>hwbinder</transport>
++        <version>2.1</version>
++        <interface>
++            <name>IBluetoothAudioProvidersFactory</name>
++            <instance>default</instance>
++        </interface>
++    </hal>
++    <hal format="hidl">
++        <name>vendor.qti.hardware.btconfigstore</name>
++        <transport>hwbinder</transport>
++        <version>2.0</version>
++        <interface>
++            <name>IBTConfigStore</name>
++            <instance>default</instance>
++        </interface>
++    </hal>
++    <hal format="hidl">
++        <name>vendor.qti.hardware.fm</name>
++        <transport>hwbinder</transport>
++        <version>1.0</version>
++        <interface>
++            <name>IFmHci</name>
++            <instance>default</instance>
++        </interface>
++    </hal>
++    <hal format="hidl">
++        <name>vendor.qti.hardware.soter</name>
++        <transport>hwbinder</transport>
++        <version>1.0</version>
++        <interface>
++            <name>ISoter</name>
++            <instance>default</instance>
++        </interface>
++    </hal>
++    <hal format="hidl">
++        <name>vendor.qti.hardware.alarm</name>
++        <transport>hwbinder</transport>
++        <version>1.0</version>
++        <interface>
++            <name>IAlarm</name>
++            <instance>default</instance>
++        </interface>
++    </hal>
++
++
++    <hal format="hidl">
++        <name>vendor.qti.hardware.camera.aon</name>
++        <transport>hwbinder</transport>
++        <version>1.0</version>
++        <interface>
++            <name>IAONService</name>
++            <instance>aoncameraservice</instance>
++        </interface>
++    </hal>
++
++
++    <hal format="hidl">
++        <name>vendor.qti.hardware.wifi.wifilearner</name>
++        <transport>hwbinder</transport>
++        <version>1.0</version>
++        <interface>
++            <name>IWifiStats</name>
++            <instance>wifiStats</instance>
++        </interface>
++    </hal>
++    <hal format="hidl">
++        <name>vendor.qti.hardware.bluetooth_sar</name>
++        <transport>hwbinder</transport>
++        <version>1.1</version>
++        <interface>
++            <name>IBluetoothSar</name>
++            <instance>default</instance>
++        </interface>
++    </hal>
++    <hal format="hidl">
++        <name>vendor.qti.hardware.qccvndhal</name>
++        <transport>hwbinder</transport>
++        <version>1.0</version>
++        <interface>
++            <name>IQccvndhal</name>
++            <instance>qccvndhal</instance>
++        </interface>
++    </hal>
++ </manifest>
+-- 
+2.56.1
+

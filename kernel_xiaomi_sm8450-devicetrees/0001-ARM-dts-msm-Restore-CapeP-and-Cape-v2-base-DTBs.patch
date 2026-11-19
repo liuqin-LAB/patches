@@ -1,0 +1,171 @@
+From 2750265b8194663e924f1ab9d4dad990b8f918f1 Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 18:35:00 +0800
+Subject: [PATCH 1/6] ARM: dts: msm: Restore CapeP and Cape-v2 base DTBs
+
+The Cape overlays match SoC IDs 530, 531 and 540, but the Waipio
+build only produces the base for 530. Add bases for CapeP and Cape LTE
+using the shared Cape description and restore the APQ IPA overrides
+from 5.10. Keep qcom,cape as a fallback so qcom_pd_mapper matches both
+variants.
+
+Add both bases to Kbuild and Kleaf, and validate the SoC IDs and
+root compatibles before and after applying the Cape overlays.
+
+Source-commit: cf071d43ef8efa5ca2dfb6bab53cbedd717c6196
+Source-commit: c2b7000a9621656a08c8ebc35ec9a023e8dffd2d
+Signed-off-by: ltdq <cyzi7777@163.com>
+---
+ qcom/Makefile            |  2 +-
+ qcom/cape-v2.dts         | 10 +++++++++
+ qcom/capep.dts           | 20 ++++++++++++++++++
+ qcom/platform_map.bzl    |  2 ++
+ tools/validate-waipio.py | 44 +++++++++++++++++++++++++++++++---------
+ 5 files changed, 67 insertions(+), 11 deletions(-)
+ create mode 100644 qcom/cape-v2.dts
+ create mode 100644 qcom/capep.dts
+
+diff --git a/qcom/Makefile b/qcom/Makefile
+index 5459cf1f6bf6ce37b79b99f44af86dd9d747d473..3a37da7822e86bf00b3c0db8dd31f907bf268438 100644
+--- a/qcom/Makefile
++++ b/qcom/Makefile
+@@ -291,7 +291,7 @@ waipio-dtb-$(CONFIG_ARCH_WAIPIO) += \
+ 	$(call add-overlays, $(WAIPIO_BOARDS),$(WAIPIO_BASE_DTB))
+ dtb-y += $(waipio-dtb-y)
+ 
+-CAPE_BASE_DTB += cape.dtb
++CAPE_BASE_DTB += cape.dtb cape-v2.dtb capep.dtb
+ 
+ CAPE_BOARDS += \
+ 		diting-sm8475-pm8008-overlay.dtbo \
+diff --git a/qcom/cape-v2.dts b/qcom/cape-v2.dts
+new file mode 100644
+index 0000000000000000000000000000000000000000..732eaf6492ac03c83c49e5d5ab91a23bb8ed0838
+--- /dev/null
++++ b/qcom/cape-v2.dts
+@@ -0,0 +1,10 @@
++/dts-v1/;
++
++#include "cape.dtsi"
++
++/ {
++	model = "Qualcomm Technologies, Inc. Cape LTE Only SoC";
++	compatible = "qcom,cape-v2", "qcom,cape";
++	qcom,msm-id = <540 0x10000>;
++	qcom,board-id = <0 0>;
++};
+diff --git a/qcom/capep.dts b/qcom/capep.dts
+new file mode 100644
+index 0000000000000000000000000000000000000000..31807e5e8beebdccef11e92cacef35310060cc03
+--- /dev/null
++++ b/qcom/capep.dts
+@@ -0,0 +1,20 @@
++/dts-v1/;
++
++#include "cape.dtsi"
++
++/ {
++	model = "Qualcomm Technologies, Inc. CapeP SoC";
++	compatible = "qcom,capep", "qcom,cape";
++	qcom,msm-id = <531 0x10000>;
++	qcom,board-id = <0 0>;
++};
++
++&soc {
++	qcom,rmnet-ipa {
++		status = "disabled";
++	};
++};
++
++&ipa_hw {
++	status = "disabled";
++};
+diff --git a/qcom/platform_map.bzl b/qcom/platform_map.bzl
+index fedbd4d34a9ffb7cecce78922113a96feedaa9c5..f9922f825474375ad65830651a454e1988892812 100644
+--- a/qcom/platform_map.bzl
++++ b/qcom/platform_map.bzl
+@@ -599,6 +599,8 @@ _platform_map = {
+             {"name": "waipio.dtb", "soc": "waipio"},
+             {"name": "waipio-v2.dtb", "soc": "waipio"},
+             {"name": "cape.dtb", "soc": "cape"},
++            {"name": "cape-v2.dtb", "soc": "cape"},
++            {"name": "capep.dtb", "soc": "cape", "apq": True},
+             {"name": "ukee.dtb", "soc": "ukee"},
+         ],
+         "dtbo_list": [
+diff --git a/tools/validate-waipio.py b/tools/validate-waipio.py
+index 02169d21f2e58e0af492dfd7b084b1c47a0636ec..e41adb49174c2889fb2c1a521159221011ba8a0e 100644
+--- a/tools/validate-waipio.py
++++ b/tools/validate-waipio.py
+@@ -267,14 +267,36 @@ def check_zeus_baseline(path, baseline):
+     return {'regulators': len(old), 'fixed_reservations': len(old_memory)}
+ 
+ 
+-waipio_boards = ['zeus', 'cupid']
+-cape_boards = ['diting', 'mayfly', 'mondrian', 'thor', 'unicorn', 'zizhan']
+-names = (
+-    ['waipio', 'waipio-v2', 'cape', 'ukee']
+-    + [board + '-sm8450-pm8008-overlay' for board in waipio_boards]
+-    + [board + '-sm8475-pm8008-overlay' for board in cape_boards]
+-    + ['marble-sm7475-pm8008-overlay']
++cape_ids = {
++    'cape': (530, b'qcom,cape\0'),
++    'cape-v2': (540, b'qcom,cape-v2\0qcom,cape\0'),
++    'capep': (531, b'qcom,capep\0qcom,cape\0'),
++}
++
++
++def check_cape(path, base):
++    nodes = read_nodes(path)
++    soc_id, compatible = cape_ids[base]
++    root = nodes['']
++    if root.get('qcom,msm-id') != struct.pack('>2I', soc_id, 0x10000):
++        raise ValueError(f'{path}: incorrect {base} bootloader SoC ID')
++    if root.get('compatible') != compatible:
++        raise ValueError(f'{path}: incorrect {base} root compatible for PD mapper')
++    if base == 'capep':
++        ipa = nodes['/__symbols__']['ipa_hw'].rstrip(b'\0').decode()
++        for node in ['/soc/qcom,rmnet-ipa', ipa]:
++            if nodes[node].get('status') != b'disabled\0':
++                raise ValueError(f'{path}: {node} is enabled on CapeP')
++
++
++groups = (
++    (['waipio', 'waipio-v2'], 'sm8450', ['zeus', 'cupid']),
++    (cape_ids, 'sm8475', ['diting', 'mayfly', 'mondrian', 'thor', 'unicorn',
++                         'zizhan']),
++    (['ukee'], 'sm7475', ['marble']),
+ )
++names = [base for bases, _, _ in groups for base in bases]
++names += [f'{board}-{soc}-pm8008-overlay' for _, soc, boards in groups for board in boards]
+ failed = False
+ for name, status, error in concurrent.futures.ThreadPoolExecutor().map(build, names):
+     print(name, 'FAIL' if status else 'PASS', error)
+@@ -283,10 +305,10 @@ if failed:
+     sys.exit(1)
+ results = []
+ adsp_span = firmware_span(args.adsp_metadata) if args.adsp_metadata else None
+-for base in ['waipio', 'waipio-v2', 'cape', 'ukee']:
+-    boards = ['marble'] if base == 'ukee' else cape_boards if base == 'cape' else waipio_boards
++for base in cape_ids:
++    check_cape(out/f'{base}.dtb', base)
++for base, soc, boards in ((base, soc, boards) for bases, soc, boards in groups for base in bases):
+     for board in boards:
+-        soc = 'sm7475' if base == 'ukee' else 'sm8475' if base == 'cape' else 'sm8450'
+         overlay = out/f'{board}-{soc}-pm8008-overlay.dtbo'
+         combined = out/f'{base}-{board}.dtb'
+         proc = subprocess.run([args.fdtoverlay, '-i', str(out/(base+'.dtb')), '-o', str(combined), str(overlay)], capture_output=True, text=True)
+@@ -296,6 +318,8 @@ for base in ['waipio', 'waipio-v2', 'cape', 'ukee']:
+         if not proc.returncode:
+             try:
+                 check_bindings(combined, adsp_span)
++                if base in cape_ids:
++                    check_cape(combined, base)
+                 if board == 'zeus' and args.zeus_baseline_dtb:
+                     print('Zeus baseline:', check_zeus_baseline(combined, args.zeus_baseline_dtb))
+             except ValueError as error:
+
+base-commit: dc045939f38feedacd4692a4bad1d8f4bbe4f9e4
+-- 
+2.56.1
+

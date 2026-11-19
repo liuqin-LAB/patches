@@ -1,0 +1,232 @@
+From c3ccb7973725b212339d35979c2b2df3cec35027 Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Wed, 18 Nov 2026 00:55:36 +0800
+Subject: [PATCH 9/9] input: touchscreen: nt36532: Adapt to 6.6 and DDK
+
+Use the current SPI remove and GPIO/pinctrl APIs and the kernel-exported Xiaomi touch header. Keep gesture power requests tied to the actual panel through dsi_panel_set_touch_gesture().
+
+Register nt36532_touch separately from nt36xxx-i2c for Waipio. Export its headers and carry the display DDK module as a real external dependency for headers and symbols, preserving the existing touch targets.
+
+Source-commit: fa369d8353102e9c875c1c174b67cdf9dad1e812
+
+Source-commit: 43698587d69b5f5f89656420ad02c12405fe82ab
+
+Assisted-by: LLM
+---
+ qcom/opensource/touch-drivers/BUILD.bazel        |  7 ++++++-
+ qcom/opensource/touch-drivers/nt36532/Makefile   |  2 +-
+ qcom/opensource/touch-drivers/nt36532/nt36xxx.c  | 16 ++++++++--------
+ qcom/opensource/touch-drivers/nt36532/nt36xxx.h  |  4 +---
+ qcom/opensource/touch-drivers/target.bzl         |  1 +
+ qcom/opensource/touch-drivers/touch_modules.bzl  | 15 +++++++++++++++
+ .../touch-drivers/touch_modules_build.bzl        |  9 +++++----
+ 7 files changed, 37 insertions(+), 17 deletions(-)
+
+diff --git a/qcom/opensource/touch-drivers/BUILD.bazel b/qcom/opensource/touch-drivers/BUILD.bazel
+index 946bc2fb8b55f5b0ab5699fdca39b7b9123289dd..8ee8555118f14b2cae888a806917022cf3935859 100644
+--- a/qcom/opensource/touch-drivers/BUILD.bazel
++++ b/qcom/opensource/touch-drivers/BUILD.bazel
+@@ -38,6 +38,11 @@ ddk_headers(
+     )
+ )
+ 
++ddk_headers(
++    name = "nt36532_headers",
++    hdrs = glob(["nt36532/*.h"]),
++)
++
+ ddk_headers(
+     name = "focaltech_headers",
+     hdrs = glob([
+@@ -91,7 +96,7 @@ ddk_headers(
+ 
+ ddk_headers(
+     name = "touch_drivers_headers",
+-    hdrs = [":st_ts_headers", ":qts_headers", ":goodix_ts_headers", ":nt36xxx_headers", ":focaltech_headers", ":synaptics_tcm_headers", ":pt_headers", ":raydium_headers", ":config_headers", ":glink_interface_ts_headers"]
++    hdrs = [":st_ts_headers", ":qts_headers", ":goodix_ts_headers", ":nt36xxx_headers", ":nt36532_headers", ":focaltech_headers", ":synaptics_tcm_headers", ":pt_headers", ":raydium_headers", ":config_headers", ":glink_interface_ts_headers"]
+ )
+ 
+ load(":target.bzl", "define_touch_target")
+diff --git a/qcom/opensource/touch-drivers/nt36532/Makefile b/qcom/opensource/touch-drivers/nt36532/Makefile
+index 32665c8c3fe499213223996816320b82c6e5f3e4..fde90d170e49990312ef92e5b7bd0907a11ec21d 100644
+--- a/qcom/opensource/touch-drivers/nt36532/Makefile
++++ b/qcom/opensource/touch-drivers/nt36532/Makefile
+@@ -1,6 +1,6 @@
+ # SPDX-License-Identifier: GPL-2.0-only
+ 
+-ccflags-y += -I$(srctree)/drivers/input/touchscreen
++ccflags-y += -I$(srctree)/drivers/input/touchscreen/xiaomi
+ 
+ obj-$(CONFIG_TOUCHSCREEN_NT36532_SPI) += nt36532_touch.o
+ 
+diff --git a/qcom/opensource/touch-drivers/nt36532/nt36xxx.c b/qcom/opensource/touch-drivers/nt36532/nt36xxx.c
+index 1b1cfff1c9fada12f598fe27ef080b3b0a730bd7..101125680bda30fa14d4885fd85d96c666d3bdea 100644
+--- a/qcom/opensource/touch-drivers/nt36532/nt36xxx.c
++++ b/qcom/opensource/touch-drivers/nt36532/nt36xxx.c
+@@ -21,6 +21,7 @@
+ #include <linux/irq.h>
+ #include <linux/gpio.h>
+ #include <linux/proc_fs.h>
++#include <linux/pinctrl/consumer.h>
+ #include <linux/input/mt.h>
+ #include <linux/of_gpio.h>
+ #include <linux/of_irq.h>
+@@ -29,6 +30,7 @@
+ #include "nt36xxx.h"
+ 
+ #include <drm/drm_panel.h>
++#include <linux/dsi_panel_touch.h>
+ #include <linux/soc/qcom/panel_event_notifier.h>
+ 
+ #if NVT_TOUCH_ESD_PROTECT
+@@ -82,11 +84,9 @@ static void release_touch_event(void);
+ static void release_pen_event(void);
+ static void nvt_all_para_recovery(void);
+ 
+-extern void dsi_panel_doubleclick_enable(bool on);
+-
+ static void nvt_panel_doubleclick_enable(struct nvt_ts_data *nvt, bool on)
+ {
+-	dsi_panel_doubleclick_enable(on);
++	dsi_panel_set_touch_gesture(active_panel, on);
+ }
+ 
+ static void nvt_wait_for_transition(struct nvt_ts_data *nvt)
+@@ -1410,10 +1410,10 @@ static int32_t nvt_parse_dt(struct device *dev)
+ 	int32_t ret = 0;
+ 
+ #if NVT_TOUCH_SUPPORT_HW_RST
+-	ts->reset_gpio = of_get_named_gpio_flags(np, "novatek,reset-gpio", 0, &ts->reset_flags);
++	ts->reset_gpio = of_get_named_gpio(np, "novatek,reset-gpio", 0);
+ 	NVT_LOG("novatek,reset-gpio=%d\n", ts->reset_gpio);
+ #endif
+-	ts->irq_gpio = of_get_named_gpio_flags(np, "novatek,irq-gpio", 0, &ts->irq_flags);
++	ts->irq_gpio = of_get_named_gpio(np, "novatek,irq-gpio", 0);
+ 	NVT_LOG("novatek,irq-gpio=%d\n", ts->irq_gpio);
+ 
+ 	ts->pen_support = of_property_read_bool(np, "novatek,pen-support");
+@@ -3332,11 +3332,11 @@ Description:
+ return:
+ 	Executive outcomes. 0---succeed.
+ *******************************************************/
+-static int32_t nvt_ts_remove(struct spi_device *client)
++static void nvt_ts_remove(struct spi_device *client)
+ {
+ 	NVT_LOG("Removing driver...\n");
+ 	if (!ts)
+-		return 0;
++		return;
+ 
+ 	WRITE_ONCE(ts->teardown_in_progress, true);
+ 	bTouchIsAwake = 0;
+@@ -3394,7 +3394,7 @@ static int32_t nvt_ts_remove(struct spi_device *client)
+ 	kfree(ts);
+ 	ts = NULL;
+ 
+-	return 0;
++	return;
+ }
+ 
+ static void nvt_ts_shutdown(struct spi_device *client)
+diff --git a/qcom/opensource/touch-drivers/nt36532/nt36xxx.h b/qcom/opensource/touch-drivers/nt36532/nt36xxx.h
+index 9301dc75be76115e6270d2f3350578699aaf2e23..570e7d2698595311d6418f1552bc5aed211b9a88 100644
+--- a/qcom/opensource/touch-drivers/nt36532/nt36xxx.h
++++ b/qcom/opensource/touch-drivers/nt36532/nt36xxx.h
+@@ -27,7 +27,7 @@
+ #include <linux/version.h>
+ #include <linux/power_supply.h>
+ 
+-#include <xiaomi/xiaomi_touch.h>
++#include <xiaomi_touch.h>
+ 
+ #include <linux/soc/qcom/panel_event_notifier.h>
+ 
+@@ -199,11 +199,9 @@ struct nvt_ts_data {
+ 	uint8_t max_button_num;
+ 	uint32_t int_trigger_type;
+ 	int32_t irq_gpio;
+-	uint32_t irq_flags;
+ 	int32_t lcd_id_gpio;
+ 	int32_t lcd_id_value;
+ 	int32_t reset_gpio;
+-	uint32_t reset_flags;
+ 	struct mutex transition_lock;
+ 	struct mutex lock;
+ 	struct mutex irq_lock;
+diff --git a/qcom/opensource/touch-drivers/target.bzl b/qcom/opensource/touch-drivers/target.bzl
+index ed46dd7ac17b836be90ac6751bebe92ca74ec5ef..19c852f55d4d91b0e752a3b4627a84cff5052edf 100644
+--- a/qcom/opensource/touch-drivers/target.bzl
++++ b/qcom/opensource/touch-drivers/target.bzl
+@@ -252,6 +252,7 @@ def define_waipio(t,v):
+         registry = touch_driver_modules,
+         modules = [
+             "goodix_ts",
++            "nt36532_touch",
+             "qts",
+         ],
+         config_options = [
+diff --git a/qcom/opensource/touch-drivers/touch_modules.bzl b/qcom/opensource/touch-drivers/touch_modules.bzl
+index 5fa64b6508b09962c66b12c9773df4715bc350c1..cdd82f8c2f4ce3577394a079aa82a0b5d6bfe4fc 100644
+--- a/qcom/opensource/touch-drivers/touch_modules.bzl
++++ b/qcom/opensource/touch-drivers/touch_modules.bzl
+@@ -196,3 +196,18 @@ module_entry(
+ 	    "glink_comm"
+     ]
+ )
++
++module_entry(
++    name = "nt36532_touch",
++    config_option = "CONFIG_TOUCHSCREEN_NT36532_SPI",
++    srcs = [
++        "nt36532/nt36xxx.c",
++        "nt36532/nt36xxx_fw_update.c",
++        "nt36532/nt36xxx_ext_proc.c",
++        "nt36532/nt36xxx_mp_ctrlram.c",
++    ],
++    external_deps = [
++        "//vendor/xiaomi/sm8450-modules/qcom/opensource/display-drivers:linux_includes",
++        "//vendor/xiaomi/sm8450-modules/qcom/opensource/display-drivers:%b_display_drivers",
++    ],
++)
+diff --git a/qcom/opensource/touch-drivers/touch_modules_build.bzl b/qcom/opensource/touch-drivers/touch_modules_build.bzl
+index 3515265a22301c74b5b737bd08f1b908e876df59..ec29d9aa619581275dd4f1e23d1ce339457c16fa 100644
+--- a/qcom/opensource/touch-drivers/touch_modules_build.bzl
++++ b/qcom/opensource/touch-drivers/touch_modules_build.bzl
+@@ -1,12 +1,13 @@
+ load("//build/kernel/kleaf:kernel.bzl", "ddk_module", "ddk_submodule", "kernel_module_group")
+ load("//build/bazel_common_rules/dist:dist.bzl", "copy_to_dist_dir")
+ 
+-def _register_module_to_map(module_map, name, path, config_option, srcs, deps):
++def _register_module_to_map(module_map, name, path, config_option, srcs, deps, external_deps):
+     module = struct(
+         name = name,
+         path = path,
+         srcs = srcs,
+         deps = deps,
++        external_deps = external_deps,
+         config_option = config_option,
+     )
+ 
+@@ -32,8 +33,8 @@ def _get_kernel_build_module_srcs(module, options, formatter):
+ def touch_module_entry(hdrs = []):
+     module_map = {}
+ 
+-    def register(name, path = None, config_option = [], srcs = [], config_srcs = None, deps = None):
+-        _register_module_to_map(module_map, name, path, config_option, srcs, deps)
++    def register(name, path = None, config_option = [], srcs = [], config_srcs = None, deps = None, external_deps = []):
++        _register_module_to_map(module_map, name, path, config_option, srcs, deps, external_deps)
+ 
+     return struct(
+         register = register,
+@@ -69,7 +70,7 @@ def define_target_variant_modules(target, variant, registry, modules, config_opt
+             srcs = module_srcs,
+             out = "{}.ko".format(module.name),
+             kernel_build = kernel_build_label,
+-            deps = deps + module_dep + registry.hdrs,
++            deps = deps + module_dep + registry.hdrs + [formatter(dep) for dep in module.external_deps],
+             local_defines = options.keys(),
+         )
+ 
+-- 
+2.56.1
+
