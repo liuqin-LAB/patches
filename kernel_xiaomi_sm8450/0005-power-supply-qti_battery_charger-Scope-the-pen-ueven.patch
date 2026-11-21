@@ -1,4 +1,4 @@
-From 814527412cc6b0c031bab2e13398b8d4d650f407 Mon Sep 17 00:00:00 2001
+From e71194dc780fc312518553ed35a48b67b37db9fc Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:57:41 +0800
 Subject: [PATCH 05/13] power: supply: qti_battery_charger: Scope the pen

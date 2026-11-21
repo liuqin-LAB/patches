@@ -1,4 +1,4 @@
-From c86bd797a710cdae841ccb889cde6be2dd9cec77 Mon Sep 17 00:00:00 2001
+From 19e9489c43fd37a9f21741b1789a0791cb1d02e1 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:34:03 +0800
 Subject: [PATCH 3/6] audio: Add support for Xiaomi Pad 6 Pro (liuqin|M81)

@@ -1,4 +1,4 @@
-From a92ee1f4144978a8eb9696e3b4947d669688202d Mon Sep 17 00:00:00 2001
+From 472f7ef89b41cd92a059a7dadd38b80ea5f1d7ab Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:46:37 +0800
 Subject: [PATCH 12/13] backlight: ktz8866: Support the M81 brightness and

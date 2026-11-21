@@ -1,4 +1,4 @@
-From 2c33590c97814a0ad167004664ece5a226d5ac36 Mon Sep 17 00:00:00 2001
+From 3b9f9c2638ea1e82fe244fee1bc54741ade0b18f Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:39:34 +0800
 Subject: [PATCH] sm8450: Add liuqin projects to the 6.6 manifest

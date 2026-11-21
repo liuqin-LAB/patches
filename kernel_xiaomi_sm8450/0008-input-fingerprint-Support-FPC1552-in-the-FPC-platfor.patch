@@ -1,4 +1,4 @@
-From 9123dc6c5dfcc5a59ec801c5b320889ccd6295e9 Mon Sep 17 00:00:00 2001
+From 615a5d551486f2c7ed99d715ca9e36b41b073fb6 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 01:31:52 +0800
 Subject: [PATCH 08/13] input: fingerprint: Support FPC1552 in the FPC platform

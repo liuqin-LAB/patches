@@ -1,4 +1,4 @@
-From 2023777160ebc9e0061632e0c3b3d67dd97e7731 Mon Sep 17 00:00:00 2001
+From 9f35da46a6f00bf40f28abaa77f322eb16a25af9 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:36:40 +0800
 Subject: [PATCH 4/4] sm8450-common: Add tablet input support

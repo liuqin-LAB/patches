@@ -1,4 +1,4 @@
-From 759686115ecd674032f041e7f4675ceee9682c5f Mon Sep 17 00:00:00 2001
+From 5f1fd9076b7f08b74689f32b4b0a4f6ce0a612c6 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:35:35 +0800
 Subject: [PATCH 2/4] sm8450-common: Split phone-only blobs for tablets

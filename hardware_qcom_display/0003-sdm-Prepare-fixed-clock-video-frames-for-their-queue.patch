@@ -1,4 +1,4 @@
-From 06a96048eac8822990066fc248e04d116825133a Mon Sep 17 00:00:00 2001
+From f6d1c9fa40caedcb29686da9af30c0e644e6b6d8 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Thu, 19 Nov 2026 13:08:08 +0800
 Subject: [PATCH 3/3] sdm: Prepare fixed-clock video frames for their queued

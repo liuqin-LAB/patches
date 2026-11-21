@@ -1,4 +1,4 @@
-From 8b25f957eed8e1c69d87eedd409269726d954cdf Mon Sep 17 00:00:00 2001
+From 711957d630fe3630071504f8517a9026e38decbd Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Thu, 19 Nov 2026 02:36:11 +0800
 Subject: [PATCH 02/13] usb: dwc3: msm: Clear VBUS valid when stopping the

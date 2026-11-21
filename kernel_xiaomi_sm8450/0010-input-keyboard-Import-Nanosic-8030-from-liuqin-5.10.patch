@@ -1,4 +1,4 @@
-From d88c3e8f17452333f2c03fa972d4e78026e931d2 Mon Sep 17 00:00:00 2001
+From 247396358ce15ab6c57aad7db26232e1f0794dff Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:34:20 +0800
 Subject: [PATCH 10/13] input: keyboard: Import Nanosic 8030 from liuqin 5.10

@@ -1,4 +1,4 @@
-From 93a5e4fb67d77cac9af46ad5e1fb72a7ad117f50 Mon Sep 17 00:00:00 2001
+From 026b052918578c6c74cea32beb747532382e6d91 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:46:45 +0800
 Subject: [PATCH 1/2] sm8450-common: Generate the remote provisioning

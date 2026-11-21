@@ -1,4 +1,4 @@
-From 0d190ff7752d9e0d9b2959f7662f30672f42e753 Mon Sep 17 00:00:00 2001
+From 3706cd77b70980c2175ae550f843920181d4e9e0 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:37:17 +0800
 Subject: [PATCH 8/9] input: touchscreen: Import Novatek NT36532 SPI driver

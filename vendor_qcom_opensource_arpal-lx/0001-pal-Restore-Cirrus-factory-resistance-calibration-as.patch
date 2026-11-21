@@ -1,4 +1,4 @@
-From 5572b95e609c4c1732e2bb1c6149786940d4d79c Mon Sep 17 00:00:00 2001
+From 22fb7b43de7545e9a44627e885e29b24e9d7d10a Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 01:03:38 +0800
 Subject: [PATCH] pal: Restore Cirrus factory resistance calibration as a

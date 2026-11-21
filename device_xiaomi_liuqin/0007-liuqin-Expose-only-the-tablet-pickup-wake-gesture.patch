@@ -1,4 +1,4 @@
-From faca4042ca00129c37d5266ead56931745c6b2e2 Mon Sep 17 00:00:00 2001
+From df6438faca761d0ebca1bef55ad1ad39e06c9fc8 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Thu, 19 Nov 2026 02:12:38 +0800
 Subject: [PATCH 7/8] liuqin: Expose only the tablet pickup wake gesture

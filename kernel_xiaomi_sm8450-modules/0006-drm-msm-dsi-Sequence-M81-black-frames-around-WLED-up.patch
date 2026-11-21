@@ -1,4 +1,4 @@
-From e3bf233a20b120c8bd0c76c3a919b14097e5c606 Mon Sep 17 00:00:00 2001
+From 6179176ecca5377ce39d1cfd82d0510468536b93 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 22:11:18 +0800
 Subject: [PATCH 6/9] drm/msm/dsi: Sequence M81 black frames around WLED

@@ -1,4 +1,4 @@
-From 6c8ccf27e6a033de6758202f882534e7c2676970 Mon Sep 17 00:00:00 2001
+From 40fb12bd74874266fbb0f42ca0d6f2a0b8adaccd Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 01:03:05 +0800
 Subject: [PATCH 6/6] ARM: dts: msm: Build and validate the liuqin Cape overlay

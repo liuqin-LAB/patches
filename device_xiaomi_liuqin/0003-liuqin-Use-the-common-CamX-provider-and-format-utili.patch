@@ -1,4 +1,4 @@
-From 2677851d9e3ac85c9d7fc73b88c4c54435e8eb1f Mon Sep 17 00:00:00 2001
+From 22ab61eccc122249e8390c0504fdc863b2058800 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:41:30 +0800
 Subject: [PATCH 3/8] liuqin: Use the common CamX provider and format utility

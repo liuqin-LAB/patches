@@ -1,4 +1,4 @@
-From fef11cad1613aecd9e029bbff7f80ce77989f30f Mon Sep 17 00:00:00 2001
+From 1890a3c8e2ba22709151d1241a819fe17f3f2638 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:54:18 +0800
 Subject: [PATCH 3/9] drm/msm/dsi: Retain named panel supplies during touch

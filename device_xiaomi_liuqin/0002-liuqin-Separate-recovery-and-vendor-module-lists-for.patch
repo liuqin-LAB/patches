@@ -1,4 +1,4 @@
-From 04b46861ad9386cdc951aa6f01abb219a2557768 Mon Sep 17 00:00:00 2001
+From 465237197e279ec51ae3cf42484b6022cf25cbac Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:41:30 +0800
 Subject: [PATCH 2/8] liuqin: Separate recovery and vendor module lists for

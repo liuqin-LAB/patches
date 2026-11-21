@@ -1,4 +1,4 @@
-From 24c11d9e8b28aab21968d85082b46c7213c656eb Mon Sep 17 00:00:00 2001
+From 02e2a64b7555ec3969d7b9c5261b07e987e4668b Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 01:09:42 +0800
 Subject: [PATCH 4/9] drm/msm/dsi: Support a second panel error IRQ

@@ -1,4 +1,4 @@
-From 734f2ce72d58ffa4ec02d656f278727b25e4e192 Mon Sep 17 00:00:00 2001
+From f30eae828caa3fd91256c38d52138fefb3d47fa3 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Thu, 19 Nov 2026 02:11:59 +0800
 Subject: [PATCH 6/8] liuqin: Use the calibrated ambient brightness curve

@@ -1,4 +1,4 @@
-From f52a725831391177a4ec9f4c29e956e05c30d127 Mon Sep 17 00:00:00 2001
+From 6a67a6f9b647ebb69371727302b43475bf145ad9 Mon Sep 17 00:00:00 2001
 From: Kyen46 <kyen462012@gmail.com>
 Date: Fri, 23 Oct 2026 20:26:24 +0800
 Subject: [PATCH 06/13] power: supply: qti_battery_charger: Preserve M81

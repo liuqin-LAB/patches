@@ -1,4 +1,4 @@
-From bd5f18c73721af9ff473bac7b918eefb6fd14cb2 Mon Sep 17 00:00:00 2001
+From e21bdf6b0b703c9ffd68d64e9d8c36607e61fa8f Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:53:34 +0800
 Subject: [PATCH 5/9] drm/msm/dsi: Support M81 video refresh transitions

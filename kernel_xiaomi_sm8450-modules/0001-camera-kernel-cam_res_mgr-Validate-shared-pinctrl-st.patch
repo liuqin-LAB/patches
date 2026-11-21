@@ -1,4 +1,4 @@
-From b9252724e568cc292b8bc7a5d327e15a800ff938 Mon Sep 17 00:00:00 2001
+From 5ad9e4f7c0cc2d96ab16d1c74c573ef9314f8c61 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Thu, 19 Nov 2026 02:59:41 +0800
 Subject: [PATCH 1/9] camera-kernel: cam_res_mgr: Validate shared pinctrl

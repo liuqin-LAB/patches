@@ -1,4 +1,4 @@
-From 101bd07f1f8c2eb4c3af5e338968165e45280865 Mon Sep 17 00:00:00 2001
+From 2e984d5dbf861280f217a277579b3463f0eaa312 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:41:30 +0800
 Subject: [PATCH 1/8] liuqin: Use the kernel 6.6 platform namespace

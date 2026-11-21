@@ -1,4 +1,4 @@
-From c88f7082f9f6c2aefa6bb79e8a10b605811bbc1f Mon Sep 17 00:00:00 2001
+From 8e5ba1052e1ebc698c7d23cddb5fc20e1f252118 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:34:20 +0800
 Subject: [PATCH 09/13] soc: qcom: Reserve a panel notifier client for the

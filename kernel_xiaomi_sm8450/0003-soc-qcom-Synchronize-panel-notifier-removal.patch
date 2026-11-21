@@ -1,4 +1,4 @@
-From 4ce329b9df5de5db7f2591179e53992bd584d192 Mon Sep 17 00:00:00 2001
+From 16ecd5c806bf6a5224ec8c8e256db149eb8c2876 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:32:52 +0800
 Subject: [PATCH 03/13] soc: qcom: Synchronize panel notifier removal

@@ -1,4 +1,4 @@
-From c3ccb7973725b212339d35979c2b2df3cec35027 Mon Sep 17 00:00:00 2001
+From ac881453ad67de8f8a28a8257787690b5e599e72 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:55:36 +0800
 Subject: [PATCH 9/9] input: touchscreen: nt36532: Adapt to 6.6 and DDK

@@ -1,4 +1,4 @@
-From c8038cef693f3251d35e8d68b7206e31f31ce6a0 Mon Sep 17 00:00:00 2001
+From 7ceee83718c060fd0b63c2637f5d4764941d565b Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Thu, 19 Nov 2026 13:02:30 +0800
 Subject: [PATCH 2/3] drm: Resolve the preferred panel submode by its exported

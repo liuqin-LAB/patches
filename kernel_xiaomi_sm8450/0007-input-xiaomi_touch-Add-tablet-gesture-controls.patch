@@ -1,4 +1,4 @@
-From 6ee584e73043a6e14b737ca19572172eb108bb7a Mon Sep 17 00:00:00 2001
+From 830ec87058a08299be08b5f0ef4b641ea4ca4db2 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:32:52 +0800
 Subject: [PATCH 07/13] input: xiaomi_touch: Add tablet gesture controls

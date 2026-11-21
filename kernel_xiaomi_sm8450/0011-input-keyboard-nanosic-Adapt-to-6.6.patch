@@ -1,4 +1,4 @@
-From 79a0e0e7369e571ff28aeb7c1f8653c8aabf998a Mon Sep 17 00:00:00 2001
+From a1df0cfab98dde588fb2e82eec9b23368ee5416e Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:42:52 +0800
 Subject: [PATCH 11/13] input: keyboard: nanosic: Adapt to 6.6

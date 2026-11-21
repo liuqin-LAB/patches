@@ -1,4 +1,4 @@
-From f420ed53aefac6d65a2a948f206b0bc13dda6980 Mon Sep 17 00:00:00 2001
+From 92b8f6ff795373ef6137170e126f643c42d4d45a Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:34:03 +0800
 Subject: [PATCH 4/6] camera: Add support for Xiaomi Pad 6 Pro (liuqin|M81)

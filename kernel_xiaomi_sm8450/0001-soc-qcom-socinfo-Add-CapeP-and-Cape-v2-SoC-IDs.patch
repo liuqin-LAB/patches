@@ -1,4 +1,4 @@
-From 8d0c9bf6e8b5b391638004a989cb2a35dcd6a69b Mon Sep 17 00:00:00 2001
+From cc50281a9b8bdd6c949570eca503175abe54e398 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 18:09:27 +0800
 Subject: [PATCH 01/13] soc: qcom: socinfo: Add CapeP and Cape-v2 SoC IDs

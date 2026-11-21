@@ -1,4 +1,4 @@
-From 8b328f75fee925baa548a4edffd84ac59d018430 Mon Sep 17 00:00:00 2001
+From 2291280df6c6d2930a016fcb38be3dbf90800c8e Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 01:31:55 +0800
 Subject: [PATCH 13/13] ARM64: configs: waipio: Enable liuqin accessory drivers

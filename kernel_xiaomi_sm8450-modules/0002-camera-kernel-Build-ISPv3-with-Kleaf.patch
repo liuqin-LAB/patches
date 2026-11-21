@@ -1,4 +1,4 @@
-From d7729d31753eb591d435ba66810c629a10082d2f Mon Sep 17 00:00:00 2001
+From 9cd15016133b3337d41c0fb296c42f6dcf2be1a6 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 14:39:46 +0800
 Subject: [PATCH 2/9] camera-kernel: Build ISPv3 with Kleaf

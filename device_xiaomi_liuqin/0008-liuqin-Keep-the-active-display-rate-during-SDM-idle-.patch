@@ -1,4 +1,4 @@
-From 02fe15f13cb95b08f0088e555b1d7f973a39fd5a Mon Sep 17 00:00:00 2001
+From d057b4853a299dcec8e9503d9c4b90106b9cc2c1 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Thu, 19 Nov 2026 13:28:59 +0800
 Subject: [PATCH 8/8] liuqin: Keep the active display rate during SDM idle

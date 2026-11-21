@@ -1,4 +1,4 @@
-From 1ca691704110b35cc9582e501cfb62fa3044b303 Mon Sep 17 00:00:00 2001
+From 62b7ad68d288266c7536d10467931155ff571373 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 01:03:38 +0800
 Subject: [PATCH 4/8] liuqin: Enable the PAL Cirrus factory calibration path

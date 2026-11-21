@@ -1,4 +1,4 @@
-From 581e5346c5c6c10cc9c1348fa2d9e70ecfaba848 Mon Sep 17 00:00:00 2001
+From 74b21c0aeeffc525a230c50e3e576f6782e7346d Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:46:45 +0800
 Subject: [PATCH 2/2] sm8450-common: Generate tablet-aware vendor package lists

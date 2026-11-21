@@ -1,4 +1,4 @@
-From 29211cb8afca17c0899eea0954dcdbb8cc253fd8 Mon Sep 17 00:00:00 2001
+From 10822d4656447949788c18a8d646ef7755513424 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:33:51 +0800
 Subject: [PATCH 7/9] ASoC: qcom: Add liuqin CS35L41 speaker routing
