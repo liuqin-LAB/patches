@@ -7,3 +7,4 @@
 0007-ASoC-qcom-Add-liuqin-CS35L41-speaker-routing.patch
 0008-input-touchscreen-Import-Novatek-NT36532-SPI-driver.patch
 0009-input-touchscreen-nt36532-Adapt-to-6.6-and-DDK.patch
+0010-input-touchscreen-nt36532-restore-stock-pen-tap-events.patch

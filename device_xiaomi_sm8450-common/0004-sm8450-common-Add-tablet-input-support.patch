@@ -1,4 +1,4 @@
-From 9f35da46a6f00bf40f28abaa77f322eb16a25af9 Mon Sep 17 00:00:00 2001
+From 53cf461fd36108b32c85574c637953dc92351873 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:36:40 +0800
 Subject: [PATCH 4/4] sm8450-common: Add tablet input support
@@ -16,7 +16,7 @@ Source-commit: e464c5578ec7c6a38ffef3d4f72a7e8a47279f9f
  create mode 100644 rootdir/etc/init.xiaomi_sm8450.touch-fod.rc
 
 diff --git a/common.mk b/common.mk
-index 4d47b7818782640140c1396fdd8b2665dc11f392..eb62fb5f6fa1a2fb09565606fba534ccce9f0e80 100644
+index b32954d739c5eb9eb1348a83ae6a005dd8ff17bc..5c9afb052803fb4f3444512d028708bfc3e6a493 100644
 --- a/common.mk
 +++ b/common.mk
 @@ -163,12 +163,12 @@ PRODUCT_PACKAGES += \
@@ -35,7 +35,7 @@ index 4d47b7818782640140c1396fdd8b2665dc11f392..eb62fb5f6fa1a2fb09565606fba534cc
  
  PRODUCT_VENDOR_PROPERTIES += \
      ro.vendor.sensors.xiaomi.udfps=true
-@@ -479,6 +479,11 @@ PRODUCT_COPY_FILES += \
+@@ -480,6 +480,11 @@ PRODUCT_COPY_FILES += \
  PRODUCT_COPY_FILES += \
      $(LOCAL_PATH)/rootdir/etc/init.xiaomi_sm8450.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.xiaomi_sm8450.rc
  
@@ -48,7 +48,7 @@ index 4d47b7818782640140c1396fdd8b2665dc11f392..eb62fb5f6fa1a2fb09565606fba534cc
  PRODUCT_COPY_FILES += \
      $(LOCAL_PATH)/rootdir/etc/init.xiaomi_sm8450.loc.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.xiaomi_sm8450.loc.rc
 diff --git a/properties/vendor.prop b/properties/vendor.prop
-index 63e4f119b43ecdde3b087492ffbedd9b6732214e..c8191611f2ae97c1367608a76be5064d772e5854 100644
+index f3ed3bd70758439838cb9e68cf349856aff4e231..87f7ad27b9e4c1b5ed858e3e9b7b57a92d56aba7 100644
 --- a/properties/vendor.prop
 +++ b/properties/vendor.prop
 @@ -187,8 +187,8 @@ media.c2.hal.selection=aidl
@@ -63,7 +63,7 @@ index 63e4f119b43ecdde3b087492ffbedd9b6732214e..c8191611f2ae97c1367608a76be5064d
  # SSR
  persist.vendor.ssr.restart_level=ALL_ENABLE
 diff --git a/rootdir/etc/init.xiaomi_sm8450.rc b/rootdir/etc/init.xiaomi_sm8450.rc
-index de046435c1c0b34be8c5a6dfcb2598fe8164248f..4d7b0dc5c2cbc69982eafbfbcd2a3db5d0899d15 100644
+index 4401edd54b5c28cb22d25d5708a1c1afd19c14be..0edb1557ddc6ae61dcabef88a42e5461889449b2 100644
 --- a/rootdir/etc/init.xiaomi_sm8450.rc
 +++ b/rootdir/etc/init.xiaomi_sm8450.rc
 @@ -49,13 +49,6 @@ on boot

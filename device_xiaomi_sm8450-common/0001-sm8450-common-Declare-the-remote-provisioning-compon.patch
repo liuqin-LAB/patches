@@ -1,4 +1,4 @@
-From 9dce53414d07d82effbef48a0503808fc5aff205 Mon Sep 17 00:00:00 2001
+From 4cedb7888363ffa664bdd1a706ef8ef7932901eb Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:36:40 +0800
 Subject: [PATCH 1/4] sm8450-common: Declare the remote provisioning component
@@ -32,7 +32,7 @@ index e310dd0233f7aa0d4225bccc80cbdeaffdd7ec14..1452b32a6c2a6baffe0a3bb37ae59370
          .regex_replace('.+dolby.+\n', '')
          .regex_replace('format="hidl"', 'format="aidl"')
 
-base-commit: a04c4bfd962e80dd197ae81b1e2fcbbffa8587c5
+base-commit: 7c191bb2d19d9c8d03371fe7fa38be0906fa05bd
 -- 
 2.56.1
 

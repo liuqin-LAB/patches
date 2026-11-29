@@ -1,4 +1,4 @@
-From 029e5427ba0fef8db1f2fab2664ed9f13c94cdae Mon Sep 17 00:00:00 2001
+From 43e0837c897c0d9ceb1357c71a2fdf7d78b6889a Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:35:35 +0800
 Subject: [PATCH 3/4] sm8450-common: Support Wi-Fi-only tablets on kernel 6.6
@@ -80,7 +80,7 @@ index 6258ace4766d84e76218479bc35767d71616b5d6..862ab7cb3b8372fe98b850807a541501
          $(if $(TARGET_NFC_SUPPORTED_SKUS),$(COMMON_PATH)/vintf/manifest_no_nfc.xml,) \
      ))
 diff --git a/common.mk b/common.mk
-index 35b1d82d3e6b8eaaf4090c4f1dda9dbf5547ef3c..4d47b7818782640140c1396fdd8b2665dc11f392 100644
+index 2a5cee6e3dde9acb7aba4f135b252047e77ddb25..b32954d739c5eb9eb1348a83ae6a005dd8ff17bc 100644
 --- a/common.mk
 +++ b/common.mk
 @@ -7,7 +7,11 @@
@@ -141,7 +141,7 @@ index 35b1d82d3e6b8eaaf4090c4f1dda9dbf5547ef3c..4d47b7818782640140c1396fdd8b2665
  PRODUCT_PACKAGES += \
      android.hardware.nfc-service.nxp \
      com.android.nfc_extras
-@@ -291,22 +302,28 @@ $(foreach sku_out, $(TARGET_COPY_OUT_NFC_SKU_PERMISSIONS), \
+@@ -291,23 +302,29 @@ $(foreach sku_out, $(TARGET_COPY_OUT_NFC_SKU_PERMISSIONS), \
          frameworks/native/data/etc/android.hardware.se.omapi.ese.xml:$(sku_out)/android.hardware.se.omapi.ese.xml \
          frameworks/native/data/etc/com.android.nfc_extras.xml:$(sku_out)/com.android.nfc_extras.xml \
          frameworks/native/data/etc/com.nxp.mifare.xml:$(sku_out)/com.nxp.mifare.xml))
@@ -150,6 +150,7 @@ index 35b1d82d3e6b8eaaf4090c4f1dda9dbf5547ef3c..4d47b7818782640140c1396fdd8b2665
  # Overlays
  PRODUCT_PACKAGES += \
 -    CarrierConfigResCommon \
+     DeviceAsWebcamResCommon \
      FrameworksResCommon \
 +    FrameworksResTarget \
 +    FrameworksResXiaomi \
@@ -177,7 +178,7 @@ index 35b1d82d3e6b8eaaf4090c4f1dda9dbf5547ef3c..4d47b7818782640140c1396fdd8b2665
  
  PRODUCT_PACKAGES += \
      NcmTetheringOverlay
-@@ -345,25 +362,28 @@ $(call soong_config_set,rmnetctl,old_rmnet_data,true)
+@@ -346,25 +363,28 @@ $(call soong_config_set,rmnetctl,old_rmnet_data,true)
  PRODUCT_PACKAGES += \
      android.hardware.sensors-service.xiaomi-multihal
  
@@ -218,7 +219,7 @@ index 35b1d82d3e6b8eaaf4090c4f1dda9dbf5547ef3c..4d47b7818782640140c1396fdd8b2665
  
  # Soong namespaces
  PRODUCT_SOONG_NAMESPACES += \
-@@ -371,6 +391,7 @@ PRODUCT_SOONG_NAMESPACES += \
+@@ -372,6 +392,7 @@ PRODUCT_SOONG_NAMESPACES += \
      hardware/xiaomi
  
  # Telephony
@@ -226,7 +227,7 @@ index 35b1d82d3e6b8eaaf4090c4f1dda9dbf5547ef3c..4d47b7818782640140c1396fdd8b2665
  PRODUCT_PACKAGES += \
      extphonelib \
      extphonelib-product \
-@@ -399,7 +420,10 @@ PRODUCT_BOOT_JARS += \
+@@ -400,7 +421,10 @@ PRODUCT_BOOT_JARS += \
  PRODUCT_COPY_FILES += \
      frameworks/native/data/etc/android.hardware.telephony.cdma.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.telephony.cdma.xml \
      frameworks/native/data/etc/android.hardware.telephony.gsm.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.telephony.gsm.xml \
@@ -238,7 +239,7 @@ index 35b1d82d3e6b8eaaf4090c4f1dda9dbf5547ef3c..4d47b7818782640140c1396fdd8b2665
      frameworks/native/data/etc/android.software.sip.voip.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.sip.voip.xml
  
  # Thermal
-@@ -450,8 +474,15 @@ PRODUCT_PACKAGES += \
+@@ -451,8 +475,15 @@ PRODUCT_PACKAGES += \
  PRODUCT_COPY_FILES += \
      $(LOCAL_PATH)/rootdir/etc/init.qcom.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.qcom.rc \
      $(LOCAL_PATH)/rootdir/etc/init.qti.kernel.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.qti.kernel.rc \
@@ -256,7 +257,7 @@ index 35b1d82d3e6b8eaaf4090c4f1dda9dbf5547ef3c..4d47b7818782640140c1396fdd8b2665
  
  PRODUCT_COPY_FILES += \
      $(LOCAL_PATH)/rootdir/bin/init.class_main.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.class_main.sh \
-@@ -471,11 +502,13 @@ PRODUCT_COPY_FILES += \
+@@ -472,11 +503,13 @@ PRODUCT_COPY_FILES += \
      frameworks/native/data/etc/android.software.verified_boot.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.verified_boot.xml
  
  # Vibrator
@@ -332,7 +333,7 @@ index 0000000000000000000000000000000000000000..c8fdc6f17b455d99737604664483246d
 +# Radio
 +ril.subscription.types=NV,RUIM
 diff --git a/properties/vendor.prop b/properties/vendor.prop
-index 753a7a7ea6008489792d2c7601e3d1a0bfae9a17..63e4f119b43ecdde3b087492ffbedd9b6732214e 100644
+index 83afa685f4d30d8893097454fb7db320da5ac23b..f3ed3bd70758439838cb9e68cf349856aff4e231 100644
 --- a/properties/vendor.prop
 +++ b/properties/vendor.prop
 @@ -95,11 +95,6 @@ vendor.display.enable_rounded_corner=1
@@ -415,7 +416,7 @@ index 0000000000000000000000000000000000000000..fab3d9a422e76c08452840257210986f
 +on property:persist.sys.xtra-daemon.enabled=*
 +    restart loc_launcher
 diff --git a/rootdir/etc/init.xiaomi_sm8450.rc b/rootdir/etc/init.xiaomi_sm8450.rc
-index 58a0b28ad0eb366ea30c4316049a1dfaafca2635..de046435c1c0b34be8c5a6dfcb2598fe8164248f 100644
+index fb2f9ae6d5a094057a525e11d39bd6933c76c882..4401edd54b5c28cb22d25d5708a1c1afd19c14be 100644
 --- a/rootdir/etc/init.xiaomi_sm8450.rc
 +++ b/rootdir/etc/init.xiaomi_sm8450.rc
 @@ -98,9 +98,6 @@ on property:sys.boot_completed=1
