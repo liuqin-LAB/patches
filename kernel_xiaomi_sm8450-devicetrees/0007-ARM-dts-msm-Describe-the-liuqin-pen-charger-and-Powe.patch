@@ -1,0 +1,147 @@
+From 22366636181b17c3ec921a8403d0e30fa4fc3e45 Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Thu, 3 Dec 2026 20:11:07 +0800
+Subject: [PATCH 7/7] ARM: dts: msm: Describe the liuqin pen charger and
+ PowerShare coils
+
+Declare the side-mounted pen charger on liuqin. Mark the independent
+reverse wireless charging coils on cupid, mayfly, thor, unicorn and zeus.
+Check the resulting capabilities on each merged board DTB.
+---
+ bindings/power/supply/qcom,battery-charger.yaml | 12 +++++++++++-
+ qcom/cupid-sm8450.dtsi                          |  1 +
+ qcom/liuqin-sm8475.dtsi                         |  1 +
+ qcom/mayfly-sm8475.dtsi                         |  1 +
+ qcom/thor-sm8475.dtsi                           |  1 +
+ qcom/unicorn-sm8475.dtsi                        |  1 +
+ qcom/zeus-sm8450.dtsi                           |  1 +
+ tools/validate-waipio.py                        | 12 ++++++++++--
+ 8 files changed, 27 insertions(+), 3 deletions(-)
+
+diff --git a/bindings/power/supply/qcom,battery-charger.yaml b/bindings/power/supply/qcom,battery-charger.yaml
+index b553855ed0cb395ddbddcf28a653d2a25847c889..33163a735e6f1063c68634897c40d33e620c7ee6 100644
+--- a/bindings/power/supply/qcom,battery-charger.yaml
++++ b/bindings/power/supply/qcom,battery-charger.yaml
+@@ -17,7 +17,17 @@ description: |
+ 
+ properties:
+   compatible:
+-    const: qcom,battery-charger
++    enum:
++      - qcom,battery-charger
++      - qcom,waipio-battery-charger
++
++  xiaomi,wireless-reverse-charging:
++    description: The board supports charging other devices with its reverse wireless charging coil.
++    type: boolean
++
++  xiaomi,side-pen-charging:
++    description: The charger firmware supports a side-mounted stylus charger and its Hall sensors.
++    type: boolean
+ 
+   qcom,thermal-mitigation:
+     description: |
+diff --git a/qcom/cupid-sm8450.dtsi b/qcom/cupid-sm8450.dtsi
+index d6a158f00348f9ee9fe3c8a4b23fd012ef2a3539..f0e7b10a71a5754bdb25ce2f479b49ed30930548 100644
+--- a/qcom/cupid-sm8450.dtsi
++++ b/qcom/cupid-sm8450.dtsi
+@@ -45,6 +45,7 @@
+ };
+ 
+ &battery_charger {
++	xiaomi,wireless-reverse-charging;
+ 	qcom,shutdown-voltage = <3350>;
+ };
+ 
+diff --git a/qcom/liuqin-sm8475.dtsi b/qcom/liuqin-sm8475.dtsi
+index f72245c3d1f41f3e7d3adde81f73ac2112f86e8d..aa8b1afc80843ea45f414ea7d2eacaa14b02f3d2 100644
+--- a/qcom/liuqin-sm8475.dtsi
++++ b/qcom/liuqin-sm8475.dtsi
+@@ -2942,6 +2942,7 @@
+ };
+ 
+ &battery_charger {
++	xiaomi,side-pen-charging;
+ 	qcom,shutdown-voltage = <3350>;
+ };
+ 
+diff --git a/qcom/mayfly-sm8475.dtsi b/qcom/mayfly-sm8475.dtsi
+index 8aec40684299508d1b6c4d29c2ce290384a7f2f9..f90001e861f9743115e13bece7f690c2365d90e0 100644
+--- a/qcom/mayfly-sm8475.dtsi
++++ b/qcom/mayfly-sm8475.dtsi
+@@ -524,5 +524,6 @@
+ };
+ 
+ &battery_charger {
++	xiaomi,wireless-reverse-charging;
+ 	qcom,shutdown-voltage = <3150>;
+ };
+diff --git a/qcom/thor-sm8475.dtsi b/qcom/thor-sm8475.dtsi
+index 40efef34bf88d4ae445cb70dbf3dcf751a334add..93435019334dfc6ba5ef5331cf1ecb12ee5396db 100644
+--- a/qcom/thor-sm8475.dtsi
++++ b/qcom/thor-sm8475.dtsi
+@@ -844,6 +844,7 @@
+ };
+ 
+ &battery_charger {
++	xiaomi,wireless-reverse-charging;
+ 	mi,support-soc-update;
+ 	qcom,shutdown-voltage = <3350>;
+ };
+diff --git a/qcom/unicorn-sm8475.dtsi b/qcom/unicorn-sm8475.dtsi
+index c66e1b624a3dd19c2c8545467f5f518af69586bc..2afd76a996ed841b7309e6bb9d03a6536a3a4d10 100644
+--- a/qcom/unicorn-sm8475.dtsi
++++ b/qcom/unicorn-sm8475.dtsi
+@@ -678,5 +678,6 @@
+ };
+ 
+ &battery_charger {
++	xiaomi,wireless-reverse-charging;
+         qcom,shutdown-voltage = <3350>;
+ };
+diff --git a/qcom/zeus-sm8450.dtsi b/qcom/zeus-sm8450.dtsi
+index 0f5ffbcc1080bd1534f52a2a3db8b38dc273a5f7..c30bfa754401564baf9f523802c6dd1bf40ae7aa 100644
+--- a/qcom/zeus-sm8450.dtsi
++++ b/qcom/zeus-sm8450.dtsi
+@@ -39,6 +39,7 @@
+ };
+ 
+ &battery_charger {
++	xiaomi,wireless-reverse-charging;
+ 	qcom,shutdown-voltage = <3350>;
+ };
+ 
+diff --git a/tools/validate-waipio.py b/tools/validate-waipio.py
+index 0239ab20fc7547de20b8e9303eb7c246800dff16..6a156757ae14fefc775ed74d83d1a56d3b4f4b0d 100644
+--- a/tools/validate-waipio.py
++++ b/tools/validate-waipio.py
+@@ -105,8 +105,16 @@ def read_nodes(path):
+     return nodes
+ 
+ 
+-def check_bindings(path, adsp_span=None):
++def check_bindings(path, board, adsp_span=None):
+     nodes = read_nodes(path)
++    charger_path = nodes['/__symbols__']['battery_charger'].rstrip(b'\0').decode()
++    charger = nodes[charger_path]
++    for prop, expected in [
++        ('xiaomi,side-pen-charging', board == 'liuqin'),
++        ('xiaomi,wireless-reverse-charging', board in {'cupid', 'mayfly', 'thor', 'unicorn', 'zeus'}),
++    ]:
++        if (prop in charger) != expected:
++            raise ValueError(f'{path}: expected {prop} to be {"present" if expected else "absent"}')
+     phandles = {int.from_bytes(properties['phandle'], 'big'): properties
+                 for properties in nodes.values() if 'phandle' in properties}
+     for name, properties in nodes.items():
+@@ -420,7 +428,7 @@ for base, soc, boards in ((base, soc, boards) for bases, soc, boards in groups f
+         binding_error = ''
+         if not proc.returncode:
+             try:
+-                check_bindings(combined, adsp_span)
++                check_bindings(combined, board, adsp_span)
+                 if base in cape_ids:
+                     check_cape(combined, base)
+                 if board == 'liuqin':
+-- 
+2.56.1
+

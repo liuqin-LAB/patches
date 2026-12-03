@@ -11,3 +11,4 @@
 0011-input-keyboard-nanosic-Adapt-to-6.6.patch
 0012-backlight-ktz8866-Support-the-M81-brightness-and-pow.patch
 0013-ARM64-configs-waipio-Enable-liuqin-accessory-drivers.patch
+0014-power-supply-qti_battery_charger-Select-pen-and-reve.patch

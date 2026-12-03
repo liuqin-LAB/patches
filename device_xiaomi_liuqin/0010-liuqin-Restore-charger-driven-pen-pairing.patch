@@ -1,0 +1,1082 @@
+From 39583f10a7c89a7ed3a308f85ca9364e4c018185 Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Thu, 3 Dec 2026 20:11:07 +0800
+Subject: [PATCH 10/10] liuqin: Restore charger-driven pen pairing
+
+Consume the charger platform change event, and read the side pen sysfs
+snapshot after registering the observer. Match M81 charge state, Hall
+polarity, the raw-to-reported SOC conversion and the BLE pairing flow.
+
+Route transmitter requests through a dedicated V1 vendor AIDL HAL. Check
+the board capability on each call. The service owns access to the pen
+mode control after both initial probe and rebind. Limit Parts to reading
+telemetry and dispatching Bluetooth and charger notifications.
+
+The liuqin OS3.0.7.0 BluetoothExtension overlay enables charge recovery
+for bonded Xiaomi Smart Pens. Its GATT battery callback at 80 and the
+FE12 stalled-battery report feed the MiCharge switch in SecurityCoreAdd.
+Keep these commands separate from charger-reported battery percentages.
+---
+ device.mk                                     |   5 +-
+ framework_compatibility_matrix.xml            |   8 +
+ parts/Android.bp                              |   1 +
+ .../liuqinparts/stylus/PenCharger.kt          |  61 ++++
+ .../liuqinparts/stylus/PenUEventObserver.kt   |  76 +++--
+ .../liuqinparts/stylus/StylusController.kt    | 271 ++++++++++++++----
+ .../stylus/StylusPairingScanner.kt            |   3 +
+ pencharger/Android.bp                         |  44 +++
+ .../1/.hash                                   |   1 +
+ .../hardware/pencharger/IPenCharger.aidl      |  28 ++
+ .../hardware/pencharger/IPenCharger.aidl      |  28 ++
+ .../hardware/pencharger/IPenCharger.aidl      |  13 +
+ pencharger/service.cpp                        |  66 +++++
+ ...endor.lineage.pencharger-service.liuqin.rc |  11 +
+ ...ndor.lineage.pencharger-service.liuqin.xml |  14 +
+ sepolicy/vendor/file.te                       |   2 +
+ sepolicy/vendor/file_contexts                 |   3 +
+ sepolicy/vendor/genfs_contexts                |   8 +
+ sepolicy/vendor/hal_pencharger.te             |  18 ++
+ sepolicy/vendor/liuqin_parts_app.te           |   4 +
+ sepolicy/vendor/service.te                    |   1 +
+ sepolicy/vendor/service_contexts              |   1 +
+ 22 files changed, 582 insertions(+), 85 deletions(-)
+ create mode 100644 parts/src/org/lineageos/liuqinparts/stylus/PenCharger.kt
+ create mode 100644 pencharger/Android.bp
+ create mode 100644 pencharger/aidl_api/vendor.lineage.hardware.pencharger/1/.hash
+ create mode 100644 pencharger/aidl_api/vendor.lineage.hardware.pencharger/1/vendor/lineage/hardware/pencharger/IPenCharger.aidl
+ create mode 100644 pencharger/aidl_api/vendor.lineage.hardware.pencharger/current/vendor/lineage/hardware/pencharger/IPenCharger.aidl
+ create mode 100644 pencharger/interfaces/vendor/lineage/hardware/pencharger/IPenCharger.aidl
+ create mode 100644 pencharger/service.cpp
+ create mode 100644 pencharger/vendor.lineage.pencharger-service.liuqin.rc
+ create mode 100644 pencharger/vendor.lineage.pencharger-service.liuqin.xml
+ create mode 100644 sepolicy/vendor/hal_pencharger.te
+
+diff --git a/device.mk b/device.mk
+index 14bc43314ab6b382ea14283d675fd9c7c1859f96..7e2d770c13528733e4a2eee5ce03df722ecec8f2 100644
+--- a/device.mk
++++ b/device.mk
+@@ -65,10 +65,11 @@ PRODUCT_COPY_FILES += \
+     vendor/xiaomi/liuqin/proprietary/vendor/firmware/novatek_nt36532_m81_fw_csot.bin:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/firmware/novatek_nt36532_m81_fw_csot.bin \
+     vendor/xiaomi/liuqin/proprietary/vendor/firmware/novatek_nt36532_m81_fw_tm.bin:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/firmware/novatek_nt36532_m81_fw_tm.bin
+ 
+-# Keyboard and device parts
++# Keyboard, pen charger and device parts
+ PRODUCT_PACKAGES += \
+     LiuqinParts \
+-    vendor.lineage.keyboard-service.liuqin
++    vendor.lineage.keyboard-service.liuqin \
++    vendor.lineage.pencharger-service.liuqin
+ 
+ PRODUCT_PACKAGES_DEBUG += vendor.lineage.keyboard-client.liuqin
+ 
+diff --git a/framework_compatibility_matrix.xml b/framework_compatibility_matrix.xml
+index 166c86e5d14733b84d699c3169fbf90068c226c4..d7e93c8dadee9f5c4016bb7ae473cf8c60832a4d 100644
+--- a/framework_compatibility_matrix.xml
++++ b/framework_compatibility_matrix.xml
+@@ -3,6 +3,14 @@
+      SPDX-License-Identifier: Apache-2.0
+ -->
+ <compatibility-matrix version="1.0" type="framework">
++    <hal format="aidl" optional="true">
++        <name>vendor.lineage.hardware.pencharger</name>
++        <version>1</version>
++        <interface>
++            <name>IPenCharger</name>
++            <instance>default</instance>
++        </interface>
++    </hal>
+     <hal format="aidl" optional="true">
+         <name>vendor.xiaomi.hardware.keyboardnanoapp_aidl</name>
+         <version>1</version>
+diff --git a/parts/Android.bp b/parts/Android.bp
+index 283f9e33a8fbef9cb62519b5e0dc5a3047bc25ad..e687cccbc8da533f491dae10c1515931144230a6 100644
+--- a/parts/Android.bp
++++ b/parts/Android.bp
+@@ -16,6 +16,7 @@ android_app {
+     static_libs: [
+         "SettingsLibTile",
+         "androidx.preference_preference",
++        "vendor.lineage.hardware.pencharger-V1-java",
+         "vendor.xiaomi.hardware.keyboardnanoapp_aidl-V1-java",
+     ],
+     optimize: {
+diff --git a/parts/src/org/lineageos/liuqinparts/stylus/PenCharger.kt b/parts/src/org/lineageos/liuqinparts/stylus/PenCharger.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..147b3076756e9e6d6e56330cf78f03167ddd6136
+--- /dev/null
++++ b/parts/src/org/lineageos/liuqinparts/stylus/PenCharger.kt
+@@ -0,0 +1,61 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.liuqinparts.stylus
++
++import android.os.RemoteException
++import android.os.ServiceManager
++import android.util.Log
++import java.io.IOException
++import java.nio.file.Files
++import java.nio.file.Path
++import java.nio.file.Paths
++import vendor.lineage.hardware.pencharger.IPenCharger
++
++/** Interface to the side-mounted pen transmitter. */
++internal object PenCharger {
++    private const val TAG = "LiuqinPenCharger"
++    private val chargerClass = Paths.get("/sys/class/qcom-battery")
++
++    fun setCharging(enabled: Boolean) {
++        try {
++            val binder = ServiceManager.waitForDeclaredService(IPenCharger.DESCRIPTOR + "/default")
++            if (binder == null) {
++                Log.w(TAG, "Pen charger service is unavailable")
++                return
++            }
++            IPenCharger.Stub.asInterface(binder).setChargingEnabled(enabled)
++        } catch (e: RemoteException) {
++            Log.w(TAG, "Could not reach pen charger service", e)
++        } catch (e: RuntimeException) {
++            Log.w(TAG, "Could not set pen charging to $enabled", e)
++        }
++    }
++
++    fun readSnapshot(charger: Path = chargerClass): PenChargingEvent? {
++        if (read(charger.resolve("pen_charger_supported")) != "1") return null
++        // M81 uevents report one point above raw pen_soc until it reaches full.
++        val rawSoc = read(charger.resolve("pen_soc"))?.toIntOrNull()
++        val battery = if (rawSoc != null && rawSoc in 0..99) rawSoc + 1 else rawSoc
++        return PenChargingEvent.parse(
++            read(charger.resolve("pen_chg_state")),
++            read(charger.resolve("pen_mac")),
++            battery,
++            read(charger.resolve("pen_hall3")),
++            read(charger.resolve("pen_hall4")),
++        )
++    }
++
++    private fun read(node: Path): String? =
++        try {
++            Files.newBufferedReader(node).use { it.readLine()?.trim() }
++        } catch (e: IOException) {
++            Log.w(TAG, "Could not read ${node.fileName}", e)
++            null
++        } catch (e: SecurityException) {
++            Log.w(TAG, "Could not access ${node.fileName}", e)
++            null
++        }
++}
+diff --git a/parts/src/org/lineageos/liuqinparts/stylus/PenUEventObserver.kt b/parts/src/org/lineageos/liuqinparts/stylus/PenUEventObserver.kt
+index b42bb979aee7eb53c82ead8b142aa6110e76b949..fb4d6442411b9a270c34b0cbc3c6be7251bfb1c0 100644
+--- a/parts/src/org/lineageos/liuqinparts/stylus/PenUEventObserver.kt
++++ b/parts/src/org/lineageos/liuqinparts/stylus/PenUEventObserver.kt
+@@ -12,7 +12,45 @@ internal data class PenChargingEvent(
+     val address: String?,
+     val battery: Int?,
+     val docked: Boolean?,
+-)
++) {
++    companion object {
++        private val RAW_ADDRESS = Regex("^[0-9a-fA-F]{12}$")
++        private val ADDRESS = Regex("^(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$")
++
++        fun normalizeAddress(value: String?): String? {
++            val result =
++                when {
++                    value == null -> return null
++                    ADDRESS.matches(value) -> value.uppercase()
++                    RAW_ADDRESS.matches(value) -> value.uppercase().chunked(2).joinToString(":")
++                    else -> return null
++                }
++            return result.takeUnless { it == "00:00:00:00:00:00" || it == "FF:FF:FF:FF:FF:FF" }
++        }
++
++        fun parse(
++            chargeState: String?,
++            address: String?,
++            battery: Int?,
++            hall3: String?,
++            hall4: String?,
++        ): PenChargingEvent? {
++            val state = chargeState?.trim()?.toIntOrNull()
++            val mac = normalizeAddress(address?.trim())
++            val soc = battery?.takeIf { it in 0..100 }
++            val h3 = hall3?.trim()?.toIntOrNull()?.takeIf { it in 0..1 }
++            val h4 = hall4?.trim()?.toIntOrNull()?.takeIf { it in 0..1 }
++            val docked =
++                when {
++                    h3 == 0 || h4 == 0 -> true
++                    h3 == 1 && h4 == 1 -> false
++                    else -> null
++                }
++            if (state == null && mac == null && soc == null && docked == null) return null
++            return PenChargingEvent(state, mac, soc, docked)
++        }
++    }
++}
+ 
+ internal class PenUEventObserver(private val onEvent: (PenChargingEvent) -> Unit) :
+     UEventObserver(), AutoCloseable {
+@@ -21,40 +59,24 @@ internal class PenUEventObserver(private val onEvent: (PenChargingEvent) -> Unit
+     fun start() {
+         if (started) return
+         started = true
+-        startObserving("SUBSYSTEM=power_supply")
++        // The charger sends one platform uevent containing multiple pen properties.
++        startObserving("DEVTYPE=dev_type_xiaomi_uevent")
+     }
+ 
+     override fun onUEvent(event: UEvent) {
+         if (!started) return
+-        val chargeState = event["POWER_SUPPLY_REVERSE_PEN_CHG_STATE"]?.toIntOrNull()
+-        val address = normalizeAddress(event["POWER_SUPPLY_PEN_MAC"])
+-        val battery = event["POWER_SUPPLY_REVERSE_PEN_SOC"]?.toIntOrNull()?.takeIf { it in 0..100 }
+-        val hall3 = event["POWER_SUPPLY_PEN_HALL3"]?.toIntOrNull()?.takeIf { it in 0..1 }
+-        val hall4 = event["POWER_SUPPLY_PEN_HALL4"]?.toIntOrNull()?.takeIf { it in 0..1 }
+-        val docked = if (hall3 != null && hall4 != null) hall3 == 0 || hall4 == 0 else null
+-        if (chargeState != null || address != null || battery != null || docked != null) {
+-            onEvent(PenChargingEvent(chargeState, address, battery, docked))
+-        }
++        PenChargingEvent.parse(
++                event["POWER_SUPPLY_REVERSE_PEN_CHG_STATE"],
++                event["POWER_SUPPLY_PEN_MAC"],
++                event["POWER_SUPPLY_REVERSE_PEN_SOC"]?.trim()?.toIntOrNull(),
++                event["POWER_SUPPLY_PEN_HALL3"],
++                event["POWER_SUPPLY_PEN_HALL4"],
++            )
++            ?.let(onEvent)
+     }
+ 
+     override fun close() {
+         started = false
+         stopObserving()
+     }
+-
+-    companion object {
+-        private val RAW_ADDRESS = Regex("^[0-9a-fA-F]{12}$")
+-        private val ADDRESS = Regex("^(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$")
+-
+-        fun normalizeAddress(value: String?): String? {
+-            val result =
+-                when {
+-                    value == null -> return null
+-                    ADDRESS.matches(value) -> value.uppercase()
+-                    RAW_ADDRESS.matches(value) -> value.uppercase().chunked(2).joinToString(":")
+-                    else -> return null
+-                }
+-            return result.takeUnless { it == "00:00:00:00:00:00" || it == "FF:FF:FF:FF:FF:FF" }
+-        }
+-    }
+ }
+diff --git a/parts/src/org/lineageos/liuqinparts/stylus/StylusController.kt b/parts/src/org/lineageos/liuqinparts/stylus/StylusController.kt
+index 60b309e45e60286651d47a6b858e14b12cd348ce..4184c4d65ddc34313e59d0066e3a1795be7447ef 100644
+--- a/parts/src/org/lineageos/liuqinparts/stylus/StylusController.kt
++++ b/parts/src/org/lineageos/liuqinparts/stylus/StylusController.kt
+@@ -20,9 +20,11 @@ import android.content.Intent
+ import android.content.IntentFilter
+ import android.os.Handler
+ import android.os.SystemClock
++import android.provider.Settings
+ import android.util.Log
+ import java.util.ArrayDeque
+ import java.util.UUID
++import java.util.concurrent.Executors
+ 
+ /** Charger pairing and standard Bluetooth information, hosted by the Parts service. */
+ class StylusController(context: Context, handler: Handler) : AutoCloseable {
+@@ -36,13 +38,35 @@ class StylusController(context: Context, handler: Handler) : AutoCloseable {
+     private var hidHost: BluetoothProfile? = null
+     private var status = StylusStatus()
+     private var chargeState: Int? = null
++    private var receivedChargingEvent = false
++    private var chargingPenAddress: String? = null
++    private val chargerIo = Executors.newSingleThreadExecutor()
++    private var lastBluetoothOff: Long? = null
++    private var lastPenDisconnect: Long? = null
+     private var lastRemovedPenAddress: String? = null
+     private var lastPenBondRemoval = 0L
+     private var gatt: BluetoothGatt? = null
+-    private val pendingReads = ArrayDeque<BluetoothGattCharacteristic>()
++
++    private enum class GattOperation {
++        SUBSCRIBE,
++        READ,
++        ACK_ERROR,
++    }
++
++    private class GattRequest(
++        val operation: GattOperation,
++        val target: BluetoothGattCharacteristic,
++    ) {
++        var retried = false
++    }
++
++    private val pendingGatt = ArrayDeque<GattRequest>()
+ 
+     private val chargingObserver = PenUEventObserver { event ->
+-        dispatch { onChargingEvent(event) }
++        dispatch {
++            receivedChargingEvent = true
++            onChargingEvent(event)
++        }
+     }
+     private val scanner =
+         adapter?.let {
+@@ -118,6 +142,7 @@ class StylusController(context: Context, handler: Handler) : AutoCloseable {
+                                     updateState(StylusConnectionState.PAIRING)
+                                 }
+                                 BluetoothDevice.BOND_NONE -> {
++                                    lastPenDisconnect = SystemClock.elapsedRealtime()
+                                     scanner?.close()
+                                     closeGatt()
+                                     updateState(StylusConnectionState.DISCONNECTED)
+@@ -131,6 +156,7 @@ class StylusController(context: Context, handler: Handler) : AutoCloseable {
+                                     updateState(StylusConnectionState.CONNECTING)
+                                 }
+                                 BluetoothProfile.STATE_DISCONNECTED -> {
++                                    lastPenDisconnect = SystemClock.elapsedRealtime()
+                                     closeGatt()
+                                     updateState(StylusConnectionState.DISCONNECTED)
+                                 }
+@@ -163,6 +189,12 @@ class StylusController(context: Context, handler: Handler) : AutoCloseable {
+                         result != BluetoothGatt.GATT_SUCCESS ||
+                             state == BluetoothProfile.STATE_DISCONNECTED
+                     ) {
++                        if (
++                            hidHost?.getConnectionState(client.device) !=
++                                BluetoothProfile.STATE_CONNECTED
++                        ) {
++                            lastPenDisconnect = SystemClock.elapsedRealtime()
++                        }
+                         closeGatt()
+                     }
+                 }
+@@ -177,31 +209,13 @@ class StylusController(context: Context, handler: Handler) : AutoCloseable {
+                     }
+                     val battery = client.getService(BATTERY_SERVICE)?.getCharacteristic(BATTERY)
+                     val info = client.getService(INFORMATION_SERVICE)
+-                    listOfNotNull(
+-                            battery,
+-                            info?.getCharacteristic(FIRMWARE),
+-                            info?.getCharacteristic(PNP_ID),
+-                        )
+-                        .forEach(pendingReads::add)
+-                    val descriptor = battery?.getDescriptor(CLIENT_CONFIG)
+-                    if (
+-                        battery != null &&
+-                            descriptor != null &&
+-                            battery.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY !=
+-                                0 &&
+-                            client.setCharacteristicNotification(battery, true)
+-                    ) {
+-                        armGattTimeout()
+-                        if (
+-                            client.writeDescriptor(
+-                                descriptor,
+-                                BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE,
+-                            ) == BluetoothStatusCodes.SUCCESS
+-                        ) {
+-                            return@dispatch
+-                        }
+-                    }
+-                    readNextCharacteristic()
++                    val reports = client.getService(MIPP_SERVICE)?.getCharacteristic(MIPP_NOTIFY)
++                    this@StylusController.handler.removeCallbacks(gattTimeout)
++                    enqueueGatt(GattOperation.SUBSCRIBE, battery)
++                    enqueueGatt(GattOperation.SUBSCRIBE, reports)
++                    enqueueGatt(GattOperation.READ, battery)
++                    enqueueGatt(GattOperation.READ, info?.getCharacteristic(FIRMWARE))
++                    enqueueGatt(GattOperation.READ, info?.getCharacteristic(PNP_ID))
+                 }
+             }
+ 
+@@ -211,11 +225,25 @@ class StylusController(context: Context, handler: Handler) : AutoCloseable {
+                 result: Int,
+             ) {
+                 dispatch {
+-                    if (client === gatt && descriptor.uuid == CLIENT_CONFIG)
+-                        readNextCharacteristic()
++                    if (descriptor.uuid == CLIENT_CONFIG) {
++                        finishGatt(
++                            client,
++                            GattOperation.SUBSCRIBE,
++                            descriptor.characteristic,
++                            result,
++                        )
++                    }
+                 }
+             }
+ 
++            override fun onCharacteristicWrite(
++                client: BluetoothGatt,
++                characteristic: BluetoothGattCharacteristic,
++                result: Int,
++            ) {
++                dispatch { finishGatt(client, GattOperation.ACK_ERROR, characteristic, result) }
++            }
++
+             override fun onCharacteristicRead(
+                 client: BluetoothGatt,
+                 characteristic: BluetoothGattCharacteristic,
+@@ -223,12 +251,9 @@ class StylusController(context: Context, handler: Handler) : AutoCloseable {
+                 result: Int,
+             ) {
+                 dispatch {
+-                    if (client !== gatt || pendingReads.peek()?.uuid != characteristic.uuid) {
+-                        return@dispatch
+-                    }
+-                    if (result == BluetoothGatt.GATT_SUCCESS) {
++                    finishGatt(client, GattOperation.READ, characteristic, result) {
+                         when (characteristic.uuid) {
+-                            BATTERY -> value.firstOrNull()?.let { setBattery(it.toInt() and 0xff) }
++                            BATTERY -> onGattBattery(value)
+                             FIRMWARE -> {
+                                 status =
+                                     status.copy(
+@@ -238,6 +263,7 @@ class StylusController(context: Context, handler: Handler) : AutoCloseable {
+                                                 .trimEnd('\u0000')
+                                                 .takeIf(String::isNotBlank)
+                                     )
++                                publish()
+                             }
+                             PNP_ID ->
+                                 if (value.size >= 7) {
+@@ -246,12 +272,10 @@ class StylusController(context: Context, handler: Handler) : AutoCloseable {
+                                             vendorId = value.unsignedShort(1),
+                                             productId = value.unsignedShort(3),
+                                         )
++                                    publish()
+                                 }
+                         }
+-                        publish()
+                     }
+-                    pendingReads.removeFirst()
+-                    readNextCharacteristic()
+                 }
+             }
+ 
+@@ -261,8 +285,25 @@ class StylusController(context: Context, handler: Handler) : AutoCloseable {
+                 value: ByteArray,
+             ) {
+                 dispatch {
+-                    if (client === gatt && characteristic.uuid == BATTERY) {
+-                        value.firstOrNull()?.let { setBattery(it.toInt() and 0xff) }
++                    if (client !== gatt) return@dispatch
++                    val service = characteristic.service
++                    when (service.uuid) {
++                        BATTERY_SERVICE -> if (characteristic.uuid == BATTERY) onGattBattery(value)
++                        MIPP_SERVICE -> {
++                            if (
++                                characteristic.uuid != MIPP_NOTIFY ||
++                                    value.size < 3 ||
++                                    value[0].toInt() != 0x5d ||
++                                    value[1].toInt() != 1
++                            )
++                                return@dispatch
++                            // Report 1 means the pen's battery has not changed for an hour.
++                            if (value[2].toInt() == 1) requestPenCharging(false)
++                            enqueueGatt(
++                                GattOperation.ACK_ERROR,
++                                service.getCharacteristic(MIPP_WRITE),
++                            )
++                        }
+                     }
+                 }
+             }
+@@ -274,7 +315,7 @@ class StylusController(context: Context, handler: Handler) : AutoCloseable {
+             started = true
+             try {
+                 val saved = StylusStatusStore.snapshot(context)
+-                val address = PenUEventObserver.normalizeAddress(saved.address)
++                val address = PenChargingEvent.normalizeAddress(saved.address)
+                 status = StylusStatus(address = address)
+                 context.registerReceiver(
+                     receiver,
+@@ -291,7 +332,12 @@ class StylusController(context: Context, handler: Handler) : AutoCloseable {
+                 )
+                 receiverRegistered = true
+                 chargingObserver.start()
++                chargerIo.execute {
++                    val snapshot = PenCharger.readSnapshot() ?: return@execute
++                    dispatch { if (!receivedChargingEvent) onChargingEvent(snapshot) }
++                }
+                 if (adapter?.isEnabled == true) {
++                    enableChargingForBondedPen()
+                     requestProfile()
+                     reconnect()
+                 } else {
+@@ -312,6 +358,7 @@ class StylusController(context: Context, handler: Handler) : AutoCloseable {
+             started = false
+             handler.removeCallbacks(connectionTimeout)
+             chargingObserver.close()
++            chargerIo.shutdown()
+             if (receiverRegistered) {
+                 context.unregisterReceiver(receiver)
+                 receiverRegistered = false
+@@ -342,15 +389,22 @@ class StylusController(context: Context, handler: Handler) : AutoCloseable {
+     }
+ 
+     private fun onChargingEvent(event: PenChargingEvent) {
+-        if (event.chargeState != null && event.chargeState != chargeState) {
+-            chargeState = event.chargeState
+-            if (chargeState != PAIRING_CHARGE_STATE) scanner?.close()
+-        }
+-        if (event.address != null && chargeState == PAIRING_CHARGE_STATE) {
+-            onPenAddress(event.address)
+-        }
+         event.docked?.let(::setDocked)
+-        if (chargeState == PAIRING_CHARGE_STATE) event.battery?.let(::setBattery)
++        // A Hall release also ends a charging session if the charger state read failed.
++        chargeState = if (event.docked == false) null else event.chargeState ?: chargeState
++        if (chargeState == PAIRING_CHARGE_STATE) {
++            if (event.address != null && event.address != chargingPenAddress) {
++                chargingPenAddress = event.address
++                onPenAddress(event.address)
++            }
++            event.battery?.let(::setBattery)
++        } else {
++            chargingPenAddress = null
++            if (scanner?.isScanning == true) {
++                scanner.close()
++                updateState(StylusConnectionState.DISCONNECTED)
++            }
++        }
+         publish()
+     }
+ 
+@@ -397,16 +451,37 @@ class StylusController(context: Context, handler: Handler) : AutoCloseable {
+     }
+ 
+     private fun setDocked(docked: Boolean) {
+-        status = status.copy(docked = docked)
++        status =
++            status.copy(
++                docked = docked,
++                battery =
++                    status.battery.takeIf {
++                        docked || status.state == StylusConnectionState.CONNECTED
++                    },
++            )
+     }
+ 
+     private fun onAdapterState(state: Int) {
+         if (state == BluetoothAdapter.STATE_ON) {
++            val now = SystemClock.elapsedRealtime()
++            // The stock setting has this spelling. Suppress a rapid off/on after a pen disconnect.
++            val threshold = Settings.Global.getInt(context.contentResolver, "TIME_THREASHOLD", 5000)
++            val lastOff = lastBluetoothOff
++            val lastDisconnect = lastPenDisconnect
++            if (
++                lastOff == null ||
++                    lastDisconnect == null ||
++                    now - minOf(lastOff, lastDisconnect) > threshold
++            ) {
++                enableChargingForBondedPen()
++            }
+             requestProfile()
+-            reconnect()
++            chargingPenAddress?.let(::onPenAddress) ?: reconnect()
+         } else if (
+             state == BluetoothAdapter.STATE_OFF || state == BluetoothAdapter.STATE_TURNING_OFF
+         ) {
++            if (state == BluetoothAdapter.STATE_OFF)
++                lastBluetoothOff = SystemClock.elapsedRealtime()
+             scanner?.close()
+             closeGatt()
+             closeProfile()
+@@ -431,7 +506,7 @@ class StylusController(context: Context, handler: Handler) : AutoCloseable {
+         val device = currentDevice() ?: return
+         if (device.bondState != BluetoothDevice.BOND_NONE) {
+             connect(device)
+-        } else {
++        } else if (scanner?.isScanning != true) {
+             updateState(StylusConnectionState.DISCONNECTED)
+         }
+     }
+@@ -484,15 +559,78 @@ class StylusController(context: Context, handler: Handler) : AutoCloseable {
+         }
+     }
+ 
+-    private fun readNextCharacteristic() {
++    private fun onGattBattery(value: ByteArray) {
++        val level = value.firstOrNull()?.toInt()?.and(0xff) ?: return
++        setBattery(level)
++        if (level == 80) requestPenCharging(true)
++    }
++
++    private fun enqueueGatt(operation: GattOperation, target: BluetoothGattCharacteristic?) {
++        if (target == null) return
++        pendingGatt.addLast(GattRequest(operation, target))
++        if (pendingGatt.size == 1) startNextGatt()
++    }
++
++    private fun finishGatt(
++        client: BluetoothGatt,
++        operation: GattOperation,
++        target: BluetoothGattCharacteristic,
++        result: Int,
++        onSuccess: () -> Unit = {},
++    ) {
++        val request = pendingGatt.peek() ?: return
++        if (client !== gatt || request.operation != operation || request.target !== target) return
++        if (result == BluetoothGatt.GATT_SUCCESS) onSuccess()
++        else Log.w(TAG, "Pen GATT $operation failed for ${target.uuid}: $result")
++        pendingGatt.removeFirst()
++        startNextGatt()
++    }
++
++    private fun startNextGatt() {
+         handler.removeCallbacks(gattTimeout)
+         val client = gatt ?: return
+-        while (pendingReads.isNotEmpty()) {
+-            if (client.readCharacteristic(pendingReads.first)) {
++        while (pendingGatt.isNotEmpty()) {
++            val request = pendingGatt.first
++            val submitted =
++                try {
++                    submitGatt(client, request)
++                } catch (e: RuntimeException) {
++                    Log.w(TAG, "Could not submit pen GATT ${request.operation}", e)
++                    false
++                }
++            if (submitted) {
+                 armGattTimeout()
+                 return
+             }
+-            pendingReads.removeFirst()
++            if (request.operation == GattOperation.ACK_ERROR && !request.retried) {
++                request.retried = true
++                handler.postDelayed(
++                    { if (client === gatt && pendingGatt.peek() === request) startNextGatt() },
++                    100L,
++                )
++                return
++            }
++            pendingGatt.removeFirst()
++        }
++    }
++
++    private fun submitGatt(client: BluetoothGatt, request: GattRequest): Boolean {
++        val target = request.target
++        return when (request.operation) {
++            GattOperation.READ -> client.readCharacteristic(target)
++            GattOperation.SUBSCRIBE -> {
++                val descriptor = target.getDescriptor(CLIENT_CONFIG)
++                descriptor != null &&
++                    target.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0 &&
++                    client.setCharacteristicNotification(target, true) &&
++                    client.writeDescriptor(
++                        descriptor,
++                        BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE,
++                    ) == BluetoothStatusCodes.SUCCESS
++            }
++            GattOperation.ACK_ERROR ->
++                client.writeCharacteristic(target, ERROR_ACK, target.writeType) ==
++                    BluetoothStatusCodes.SUCCESS
+         }
+     }
+ 
+@@ -503,7 +641,7 @@ class StylusController(context: Context, handler: Handler) : AutoCloseable {
+ 
+     private fun closeGatt() {
+         handler.removeCallbacks(gattTimeout)
+-        pendingReads.clear()
++        pendingGatt.clear()
+         val client = gatt
+         gatt = null
+         if (client != null) {
+@@ -541,6 +679,19 @@ class StylusController(context: Context, handler: Handler) : AutoCloseable {
+         }
+     }
+ 
++    private fun enableChargingForBondedPen() {
++        if (
++            Settings.Global.getInt(context.contentResolver, "OPEN_WIRELESS_CHARGE", 1) == 1 &&
++                adapter?.bondedDevices?.any { it.name == "Xiaomi Smart Pen" } == true
++        ) {
++            requestPenCharging(true)
++        }
++    }
++
++    private fun requestPenCharging(enabled: Boolean) {
++        chargerIo.execute { PenCharger.setCharging(enabled) }
++    }
++
+     private fun publish() {
+         StylusStatusStore.publish(context, status)
+     }
+@@ -565,5 +716,13 @@ class StylusController(context: Context, handler: Handler) : AutoCloseable {
+         private val FIRMWARE = uuid("2a28")
+         private val PNP_ID = uuid("2a50")
+         private val CLIENT_CONFIG = uuid("2902")
++
++        private fun mippUuid(value: String) =
++            UUID.fromString("0000$value-aa6c-462a-964a-7f2ed5b3e512")
++
++        private val MIPP_SERVICE = mippUuid("fe10")
++        private val MIPP_WRITE = mippUuid("fe11")
++        private val MIPP_NOTIFY = mippUuid("fe12")
++        private val ERROR_ACK = byteArrayOf(0xdd.toByte(), 0x00)
+     }
+ }
+diff --git a/parts/src/org/lineageos/liuqinparts/stylus/StylusPairingScanner.kt b/parts/src/org/lineageos/liuqinparts/stylus/StylusPairingScanner.kt
+index 1d802c12bd0de6a9fe2204df000f35c119341d07..62a21af07fa9c6e7ef942550afc6a8e7cc903bf9 100644
+--- a/parts/src/org/lineageos/liuqinparts/stylus/StylusPairingScanner.kt
++++ b/parts/src/org/lineageos/liuqinparts/stylus/StylusPairingScanner.kt
+@@ -20,6 +20,9 @@ internal class StylusPairingScanner(
+     private val onResult: (String?) -> Unit,
+ ) : AutoCloseable {
+     private var activeCallback: ScanCallback? = null
++    val isScanning: Boolean
++        get() = activeCallback != null
++
+     private val timeout = Runnable {
+         if (activeCallback != null) {
+             close()
+diff --git a/pencharger/Android.bp b/pencharger/Android.bp
+new file mode 100644
+index 0000000000000000000000000000000000000000..18166d77e1596e06781597df6b0aff947c8bf54b
+--- /dev/null
++++ b/pencharger/Android.bp
+@@ -0,0 +1,44 @@
++// Copyright (C) 2026 The LineageOS Project
++// SPDX-License-Identifier: Apache-2.0
++
++aidl_interface {
++    name: "vendor.lineage.hardware.pencharger",
++    owner: "lineage",
++    vendor_available: true,
++    srcs: ["interfaces/vendor/lineage/hardware/pencharger/*.aidl"],
++    local_include_dir: "interfaces",
++    stability: "vintf",
++    frozen: true,
++    versions_with_info: [
++        {
++            version: "1",
++            imports: [],
++        },
++    ],
++    backend: {
++        cpp: {
++            enabled: false,
++        },
++        java: {
++            sdk_version: "module_current",
++        },
++        ndk: {
++            enabled: true,
++        },
++    },
++}
++
++cc_binary {
++    name: "vendor.lineage.pencharger-service.liuqin",
++    proprietary: true,
++    relative_install_path: "hw",
++    init_rc: ["vendor.lineage.pencharger-service.liuqin.rc"],
++    vintf_fragments: ["vendor.lineage.pencharger-service.liuqin.xml"],
++    srcs: ["service.cpp"],
++    shared_libs: [
++        "libbase",
++        "libbinder_ndk",
++        "vendor.lineage.hardware.pencharger-V1-ndk",
++    ],
++    cflags: ["-Wall", "-Wextra", "-Werror"],
++}
+diff --git a/pencharger/aidl_api/vendor.lineage.hardware.pencharger/1/.hash b/pencharger/aidl_api/vendor.lineage.hardware.pencharger/1/.hash
+new file mode 100644
+index 0000000000000000000000000000000000000000..b742406b4634a197a8aff6789f093ebefd77f0c9
+--- /dev/null
++++ b/pencharger/aidl_api/vendor.lineage.hardware.pencharger/1/.hash
+@@ -0,0 +1 @@
++0ec0b013e766bdbbabe6092a6417d14ebe8d1547
+diff --git a/pencharger/aidl_api/vendor.lineage.hardware.pencharger/1/vendor/lineage/hardware/pencharger/IPenCharger.aidl b/pencharger/aidl_api/vendor.lineage.hardware.pencharger/1/vendor/lineage/hardware/pencharger/IPenCharger.aidl
+new file mode 100644
+index 0000000000000000000000000000000000000000..1f8e13716117e052f64d6550018d9e709f32fbdc
+--- /dev/null
++++ b/pencharger/aidl_api/vendor.lineage.hardware.pencharger/1/vendor/lineage/hardware/pencharger/IPenCharger.aidl
+@@ -0,0 +1,28 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ *
++ * SPDX-License-Identifier: Apache-2.0
++ */
++///////////////////////////////////////////////////////////////////////////////
++// THIS FILE IS IMMUTABLE. DO NOT EDIT IN ANY CASE.                          //
++///////////////////////////////////////////////////////////////////////////////
++
++// This file is a snapshot of an AIDL file. Do not edit it manually. There are
++// two cases:
++// 1). this is a frozen version file - do not edit this in any case.
++// 2). this is a 'current' file. If you make a backwards compatible change to
++//     the interface (from the latest frozen version), the build system will
++//     prompt you to update this file with `m <name>-update-api`.
++//
++// You must not make a backward incompatible change to any AIDL file built
++// with the aidl_interface module type with versions property set. The module
++// type is used to build AIDL files in a way that they can be used across
++// independently updatable components of the system. If a device is shipped
++// with such a backward incompatible change, it has a high risk of breaking
++// later when a module using the interface is updated, e.g., Mainline modules.
++
++package vendor.lineage.hardware.pencharger;
++@VintfStability
++interface IPenCharger {
++  void setChargingEnabled(boolean enabled);
++}
+diff --git a/pencharger/aidl_api/vendor.lineage.hardware.pencharger/current/vendor/lineage/hardware/pencharger/IPenCharger.aidl b/pencharger/aidl_api/vendor.lineage.hardware.pencharger/current/vendor/lineage/hardware/pencharger/IPenCharger.aidl
+new file mode 100644
+index 0000000000000000000000000000000000000000..1f8e13716117e052f64d6550018d9e709f32fbdc
+--- /dev/null
++++ b/pencharger/aidl_api/vendor.lineage.hardware.pencharger/current/vendor/lineage/hardware/pencharger/IPenCharger.aidl
+@@ -0,0 +1,28 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ *
++ * SPDX-License-Identifier: Apache-2.0
++ */
++///////////////////////////////////////////////////////////////////////////////
++// THIS FILE IS IMMUTABLE. DO NOT EDIT IN ANY CASE.                          //
++///////////////////////////////////////////////////////////////////////////////
++
++// This file is a snapshot of an AIDL file. Do not edit it manually. There are
++// two cases:
++// 1). this is a frozen version file - do not edit this in any case.
++// 2). this is a 'current' file. If you make a backwards compatible change to
++//     the interface (from the latest frozen version), the build system will
++//     prompt you to update this file with `m <name>-update-api`.
++//
++// You must not make a backward incompatible change to any AIDL file built
++// with the aidl_interface module type with versions property set. The module
++// type is used to build AIDL files in a way that they can be used across
++// independently updatable components of the system. If a device is shipped
++// with such a backward incompatible change, it has a high risk of breaking
++// later when a module using the interface is updated, e.g., Mainline modules.
++
++package vendor.lineage.hardware.pencharger;
++@VintfStability
++interface IPenCharger {
++  void setChargingEnabled(boolean enabled);
++}
+diff --git a/pencharger/interfaces/vendor/lineage/hardware/pencharger/IPenCharger.aidl b/pencharger/interfaces/vendor/lineage/hardware/pencharger/IPenCharger.aidl
+new file mode 100644
+index 0000000000000000000000000000000000000000..1e17094cbdaf1ffc320031fd35babe0ecc320bf5
+--- /dev/null
++++ b/pencharger/interfaces/vendor/lineage/hardware/pencharger/IPenCharger.aidl
+@@ -0,0 +1,13 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ *
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package vendor.lineage.hardware.pencharger;
++
++@VintfStability
++interface IPenCharger {
++    /** Enables or disables the transmitter for the side-mounted pen. */
++    void setChargingEnabled(boolean enabled);
++}
+diff --git a/pencharger/service.cpp b/pencharger/service.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..059bea012ce2da2df64dd01865ade0e3630ddc14
+--- /dev/null
++++ b/pencharger/service.cpp
+@@ -0,0 +1,66 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ *
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++#include <aidl/vendor/lineage/hardware/pencharger/BnPenCharger.h>
++#include <android-base/file.h>
++#include <android-base/logging.h>
++#include <android-base/unique_fd.h>
++#include <android/binder_manager.h>
++#include <android/binder_process.h>
++#include <fcntl.h>
++#include <unistd.h>
++
++#include <cerrno>
++#include <cstdlib>
++#include <string>
++
++namespace {
++
++using aidl::vendor::lineage::hardware::pencharger::BnPenCharger;
++using ndk::ScopedAStatus;
++
++constexpr char kCapability[] = "/sys/class/qcom-battery/pen_charger_supported";
++constexpr char kMode[] = "/sys/class/qcom-battery/pen_chg_mode";
++
++class PenCharger final : public BnPenCharger {
++  public:
++    ScopedAStatus setChargingEnabled(bool enabled) override {
++        std::string capability;
++        if (!android::base::ReadFileToString(kCapability, &capability)) {
++            const int error = errno;
++            if (error == ENOENT || error == ENOTDIR) {
++                return ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
++            }
++            return ScopedAStatus::fromServiceSpecificErrorWithMessage(error, kCapability);
++        }
++        if (capability != "1\n" && capability != "1") {
++            return ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
++        }
++
++        android::base::unique_fd fd(TEMP_FAILURE_RETRY(open(kMode, O_WRONLY | O_CLOEXEC)));
++        if (fd < 0) {
++            return ScopedAStatus::fromServiceSpecificErrorWithMessage(errno, kMode);
++        }
++        const char mode = enabled ? '1' : '0';
++        const ssize_t count = TEMP_FAILURE_RETRY(write(fd.get(), &mode, sizeof(mode)));
++        if (count != sizeof(mode)) {
++            return ScopedAStatus::fromServiceSpecificErrorWithMessage(count < 0 ? errno : EIO, kMode);
++        }
++        return ScopedAStatus::ok();
++    }
++};
++
++}  // namespace
++
++int main() {
++    ABinderProcess_setThreadPoolMaxThreadCount(0);
++    auto service = ndk::SharedRefBase::make<PenCharger>();
++    const std::string instance = std::string(PenCharger::descriptor) + "/default";
++    CHECK_EQ(AServiceManager_addService(service->asBinder().get(), instance.c_str()), STATUS_OK)
++            << "Failed to register " << instance;
++    ABinderProcess_joinThreadPool();
++    return EXIT_FAILURE;
++}
+diff --git a/pencharger/vendor.lineage.pencharger-service.liuqin.rc b/pencharger/vendor.lineage.pencharger-service.liuqin.rc
+new file mode 100644
+index 0000000000000000000000000000000000000000..aaa051a7cce789c2b334256cbe6b37b5584b4fac
+--- /dev/null
++++ b/pencharger/vendor.lineage.pencharger-service.liuqin.rc
+@@ -0,0 +1,11 @@
++# Copyright (C) 2026 The LineageOS Project
++# SPDX-License-Identifier: Apache-2.0
++
++service vendor.pencharger-aidl /vendor/bin/hw/vendor.lineage.pencharger-service.liuqin
++    class hal
++    interface aidl vendor.lineage.hardware.pencharger.IPenCharger/default
++    # The kernel creates pen_chg_mode as root:root 0644 on every probe.
++    user root
++    group root
++    capabilities
++    task_profiles ServiceCapacityLow
+diff --git a/pencharger/vendor.lineage.pencharger-service.liuqin.xml b/pencharger/vendor.lineage.pencharger-service.liuqin.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..2055bc5cfee8db65078eba26d21bd4ed1540817d
+--- /dev/null
++++ b/pencharger/vendor.lineage.pencharger-service.liuqin.xml
+@@ -0,0 +1,14 @@
++<!--
++     Copyright (C) 2026 The LineageOS Project
++     SPDX-License-Identifier: Apache-2.0
++-->
++<manifest version="1.0" type="device">
++    <hal format="aidl">
++        <name>vendor.lineage.hardware.pencharger</name>
++        <version>1</version>
++        <interface>
++            <name>IPenCharger</name>
++            <instance>default</instance>
++        </interface>
++    </hal>
++</manifest>
+diff --git a/sepolicy/vendor/file.te b/sepolicy/vendor/file.te
+index 0464b2c8ac3bca612f7405cbda6f120681c5cb64..224423fdec415841f3d2ba5652cef1c79c7a761c 100644
+--- a/sepolicy/vendor/file.te
++++ b/sepolicy/vendor/file.te
+@@ -3,3 +3,5 @@
+ # SPDX-License-Identifier: Apache-2.0
+ 
+ type vendor_sysfs_nanosic, fs_type, sysfs_type;
++type vendor_sysfs_pen_charger, fs_type, sysfs_type;
++type vendor_sysfs_pen_chg_mode, fs_type, sysfs_type;
+diff --git a/sepolicy/vendor/file_contexts b/sepolicy/vendor/file_contexts
+index e108ba9c73b37b30f5135c423b59cf2f6fac0ed1..74890c7506288a8a8573f6b07ea0cdc4cd35f15a 100644
+--- a/sepolicy/vendor/file_contexts
++++ b/sepolicy/vendor/file_contexts
+@@ -5,3 +5,6 @@
+ # Keyboard cover
+ /dev/nanodev0 u:object_r:vendor_nanosic_device:s0
+ /(vendor|system/vendor)/bin/hw/vendor\.lineage\.keyboard-service\.liuqin u:object_r:hal_keyboardnanoapp_default_exec:s0
++
++# Side-mounted pen charger
++/(vendor|system/vendor)/bin/hw/vendor\.lineage\.pencharger-service\.liuqin u:object_r:hal_pencharger_default_exec:s0
+diff --git a/sepolicy/vendor/genfs_contexts b/sepolicy/vendor/genfs_contexts
+index 6f0a4c1f76a0df97a0f9ad8f1e3b8ec354a91608..29926f84f6eb07b921adf4cd6054e155b15c8267 100644
+--- a/sepolicy/vendor/genfs_contexts
++++ b/sepolicy/vendor/genfs_contexts
+@@ -3,3 +3,11 @@ genfscon sysfs /devices/virtual/nanodev/nanodev0 u:object_r:vendor_sysfs_nanosic
+ 
+ genfscon sysfs /devices/virtual/touch/touch_dev/gesture_pen_tap_enabled u:object_r:vendor_sysfs_sensors:s0
+ genfscon sysfs /devices/virtual/touch/touch_dev/stylus_connection u:object_r:vendor_sysfs_sensors:s0
++
++genfscon sysfs /class/qcom-battery/pen_charger_supported u:object_r:vendor_sysfs_pen_charger:s0
++genfscon sysfs /class/qcom-battery/pen_chg_mode u:object_r:vendor_sysfs_pen_chg_mode:s0
++genfscon sysfs /class/qcom-battery/pen_chg_state u:object_r:vendor_sysfs_pen_charger:s0
++genfscon sysfs /class/qcom-battery/pen_mac u:object_r:vendor_sysfs_pen_charger:s0
++genfscon sysfs /class/qcom-battery/pen_soc u:object_r:vendor_sysfs_pen_charger:s0
++genfscon sysfs /class/qcom-battery/pen_hall3 u:object_r:vendor_sysfs_pen_charger:s0
++genfscon sysfs /class/qcom-battery/pen_hall4 u:object_r:vendor_sysfs_pen_charger:s0
+diff --git a/sepolicy/vendor/hal_pencharger.te b/sepolicy/vendor/hal_pencharger.te
+new file mode 100644
+index 0000000000000000000000000000000000000000..f669f7218563ac92848ee6c23730ea7d5cf3b036
+--- /dev/null
++++ b/sepolicy/vendor/hal_pencharger.te
+@@ -0,0 +1,18 @@
++# Copyright (C) 2026 The LineageOS Project
++#
++# SPDX-License-Identifier: Apache-2.0
++
++type hal_pencharger_default, domain;
++type hal_pencharger_default_exec, exec_type, file_type, vendor_file_type;
++
++hal_attribute(pencharger)
++init_daemon_domain(hal_pencharger_default)
++hal_server_domain(hal_pencharger_default, hal_pencharger)
++
++binder_use(hal_pencharger_default)
++binder_call(hal_pencharger_client, hal_pencharger_server)
++hal_attribute_service(hal_pencharger, hal_pencharger_service)
++
++allow hal_pencharger_default vendor_sysfs_battery_supply:dir search;
++allow hal_pencharger_default vendor_sysfs_pen_charger:file { getattr open read };
++allow hal_pencharger_default vendor_sysfs_pen_chg_mode:file { getattr open write };
+diff --git a/sepolicy/vendor/liuqin_parts_app.te b/sepolicy/vendor/liuqin_parts_app.te
+index d9380ab3caea94effb455eee2dd40c666f529080..14f0329f68745462c7e0311114d19433f73c46e6 100644
+--- a/sepolicy/vendor/liuqin_parts_app.te
++++ b/sepolicy/vendor/liuqin_parts_app.te
+@@ -11,4 +11,8 @@ allow liuqin_parts_app sysfs:dir { getattr search };
+ # The double-tap label is shared with sm8450-common; do not duplicate its genfscon.
+ allow liuqin_parts_app vendor_sysfs_sensors:file { getattr open write };
+ 
++allow liuqin_parts_app vendor_sysfs_battery_supply:dir search;
++allow liuqin_parts_app vendor_sysfs_pen_charger:file { getattr open read };
++
+ hal_client_domain(liuqin_parts_app, hal_keyboardnanoapp)
++hal_client_domain(liuqin_parts_app, hal_pencharger)
+diff --git a/sepolicy/vendor/service.te b/sepolicy/vendor/service.te
+index c95aea52851963d87b9c53b77f4973b4e9258058..68402bb7f9236f5acf266ac0b4dd8ae5d6b573c3 100644
+--- a/sepolicy/vendor/service.te
++++ b/sepolicy/vendor/service.te
+@@ -3,3 +3,4 @@
+ # SPDX-License-Identifier: Apache-2.0
+ 
+ type hal_keyboardnanoapp_service, hal_service_type, protected_service, service_manager_type;
++type hal_pencharger_service, hal_service_type, protected_service, service_manager_type;
+diff --git a/sepolicy/vendor/service_contexts b/sepolicy/vendor/service_contexts
+index 3d7a73a5bb3c91342b73a05b71b05d26f701eec1..efd64898aa65198f8e7915d535a91f4a3c9d3cec 100644
+--- a/sepolicy/vendor/service_contexts
++++ b/sepolicy/vendor/service_contexts
+@@ -1 +1,2 @@
++vendor.lineage.hardware.pencharger.IPenCharger/default u:object_r:hal_pencharger_service:s0
+ vendor.xiaomi.hardware.keyboardnanoapp_aidl.IKeyboardNanoapp_aidl/default u:object_r:hal_keyboardnanoapp_service:s0
+-- 
+2.56.1
+
