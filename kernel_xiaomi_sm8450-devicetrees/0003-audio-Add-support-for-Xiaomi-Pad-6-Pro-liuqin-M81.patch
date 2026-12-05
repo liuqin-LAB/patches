@@ -1,11 +1,11 @@
-From 19e9489c43fd37a9f21741b1789a0791cb1d02e1 Mon Sep 17 00:00:00 2001
+From 606fb0efb5235f76ced09c1218c800d3ed0c0b45 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:34:03 +0800
-Subject: [PATCH 3/6] audio: Add support for Xiaomi Pad 6 Pro (liuqin|M81)
+Subject: [PATCH 3/7] audio: Add support for Xiaomi Pad 6 Pro (liuqin|M81)
 
 Include the tablet audio configuration from the board overlay, keeping the UART switch GPIO and disabling unused SoundWire haptics.
 
-Source-commit: ea94759a7c6a9b9e39b52b4ab9809ac0aa075cc5
+Source-commit: 2ec7dcdcb705e209a8553c118efacc862659ce9a
 Signed-off-by: ltdq <cyzi7777@163.com>
 ---
  qcom/audio/liuqin-audio.dtsi          | 45 +++++++++++++++++++++++++++

@@ -1,10 +1,5 @@
-0001-camera-kernel-cam_res_mgr-Validate-shared-pinctrl-st.patch
-0002-camera-kernel-Build-ISPv3-with-Kleaf.patch
-0003-drm-msm-dsi-Retain-named-panel-supplies-during-touch.patch
-0004-drm-msm-dsi-Support-a-second-panel-error-IRQ.patch
-0005-drm-msm-dsi-Support-M81-video-refresh-transitions.patch
-0006-drm-msm-dsi-Sequence-M81-black-frames-around-WLED-up.patch
-0007-ASoC-qcom-Add-liuqin-CS35L41-speaker-routing.patch
-0008-input-touchscreen-Import-Novatek-NT36532-SPI-driver.patch
-0009-input-touchscreen-nt36532-Adapt-to-6.6-and-DDK.patch
-0010-input-touchscreen-nt36532-restore-stock-pen-tap-events.patch
+0001-camera-kernel-Build-ISPv3-with-Kleaf.patch
+0002-drm-msm-Port-liuqin-M81-panel-support-to-the-6.6-dis.patch
+0003-ASoC-qcom-Add-liuqin-CS35L41-speaker-routing.patch
+0004-input-touchscreen-Import-Novatek-NT36532-SPI-driver.patch
+0005-input-touchscreen-nt36532-Adapt-to-6.6-and-DDK.patch

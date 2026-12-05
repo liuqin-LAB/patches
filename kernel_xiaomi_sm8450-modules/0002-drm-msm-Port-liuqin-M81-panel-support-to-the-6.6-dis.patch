@@ -1,0 +1,1271 @@
+From b250e105339ea2418b67ef81b10be4ea961d582c Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Sat, 5 Dec 2026 17:42:26 +0800
+Subject: [PATCH 2/5] drm/msm: Port liuqin M81 panel support to the 6.6 display
+ stack
+
+Adapt the corrected 5.10 M81 panel support to the 6.6 Xiaomi DRM and WLED interfaces, including gesture supply hand-off, both ESD IRQs, panel-defined video refresh timing and pen commands, and black-frame sequencing.
+
+Ported-from: 52adc8c67e37c6aee6af4834311abf7609c09697
+
+Signed-off-by: ltdq <cyzi7777@163.com>
+---
+ .../include/linux/dsi_panel_touch.h           |  11 +
+ .../display-drivers/msm/dsi/dsi_defs.h        |   2 +
+ .../display-drivers/msm/dsi/dsi_display.c     |   9 +-
+ .../display-drivers/msm/dsi/dsi_drm.c         |   4 +-
+ .../display-drivers/msm/dsi/dsi_panel.c       | 260 +++++++++++++----
+ .../display-drivers/msm/dsi/dsi_panel.h       |  13 +
+ .../display-drivers/msm/dsi/dsi_panel_mi.c    | 262 +++++++++++++++---
+ .../display-drivers/msm/dsi/dsi_panel_mi.h    |  51 +++-
+ .../display-drivers/msm/dsi/dsi_pwr.c         |   4 +-
+ .../display-drivers/msm/sde/sde_connector.c   |  66 ++++-
+ .../display-drivers/msm/sde/sde_encoder.c     |  43 ++-
+ 11 files changed, 596 insertions(+), 129 deletions(-)
+ create mode 100644 qcom/opensource/display-drivers/include/linux/dsi_panel_touch.h
+
+diff --git a/qcom/opensource/display-drivers/include/linux/dsi_panel_touch.h b/qcom/opensource/display-drivers/include/linux/dsi_panel_touch.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..9049efd8abcf14d2d04d5e2848764e236bd843a8
+--- /dev/null
++++ b/qcom/opensource/display-drivers/include/linux/dsi_panel_touch.h
+@@ -0,0 +1,11 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef _DSI_PANEL_TOUCH_H_
++#define _DSI_PANEL_TOUCH_H_
++
++#include <linux/types.h>
++
++struct drm_panel;
++
++void dsi_panel_set_touch_gesture(struct drm_panel *panel, bool enabled);
++
++#endif
+diff --git a/qcom/opensource/display-drivers/msm/dsi/dsi_defs.h b/qcom/opensource/display-drivers/msm/dsi/dsi_defs.h
+index 9563456777557e251cb849ef23f481cc639f1b01..0c1d6ed1f7e896da045a8093240e04d9f8507480 100644
+--- a/qcom/opensource/display-drivers/msm/dsi/dsi_defs.h
++++ b/qcom/opensource/display-drivers/msm/dsi/dsi_defs.h
+@@ -318,6 +318,8 @@ enum dsi_cmd_set_type {
+ 	DSI_CMD_SET_MI_FPS_60_GAMMA,
+ 	DSI_CMD_SET_MI_FPS_90_GAMMA,
+ 	DSI_CMD_SET_MI_FPS_120_GAMMA,
++	DSI_CMD_SET_MI_INSERT_BLACK,
++	DSI_CMD_SET_MI_EXIT_BLACK,
+ 	DSI_CMD_SET_MAX
+ };
+ 
+diff --git a/qcom/opensource/display-drivers/msm/dsi/dsi_display.c b/qcom/opensource/display-drivers/msm/dsi/dsi_display.c
+index b546f1619530aec34dbdf795b4cb2f60641bc886..dd1a897786ab2760aecc7339c6ecc7855698a355 100644
+--- a/qcom/opensource/display-drivers/msm/dsi/dsi_display.c
++++ b/qcom/opensource/display-drivers/msm/dsi/dsi_display.c
+@@ -4412,7 +4412,9 @@ static bool dsi_display_is_seamless_dfps_possible(
+ 		DSI_DEBUG("timing.h_front_porch differs %d %d\n",
+ 				cur->timing.h_front_porch,
+ 				tgt->timing.h_front_porch);
+-		if (dfps_type != DSI_DFPS_IMMEDIATE_HFP)
++		if (dfps_type != DSI_DFPS_IMMEDIATE_HFP &&
++		    !dsi_panel_mi_has_dfps_hfp(display->panel,
++				tgt->timing.refresh_rate))
+ 			return false;
+ 	}
+ 
+@@ -5026,6 +5028,10 @@ static int dsi_display_get_dfps_timing(struct dsi_display *display,
+ 			return -EINVAL;
+ 		}
+ 	}
++	if (dfps_caps.type == DSI_DFPS_IMMEDIATE_VFP &&
++	    dsi_panel_mi_override_dfps_timing(display->panel, adj_mode))
++		return 0;
++
+ 	/* TODO: Remove this direct reference to the dsi_ctrl */
+ 	timing = &per_ctrl_mode.timing;
+ 
+@@ -7261,7 +7267,6 @@ int dsi_display_get_modes_helper(struct dsi_display *display,
+ 
+ 			dsi_display_get_dfps_timing(display, sub_mode,
+ 					curr_refresh_rate);
+-			dsi_panel_mi_override_dfps_vfp(display->panel, sub_mode);
+ 
+ 			/* Avoid override for first sub mode in POMS enabled video mode usecase */
+ 			if ((i != start) && support_cmd_mode && support_video_mode)
+diff --git a/qcom/opensource/display-drivers/msm/dsi/dsi_drm.c b/qcom/opensource/display-drivers/msm/dsi/dsi_drm.c
+index e11c45cfde3bad0599ddf5eb8bbeb0c6450f509b..1fe2533a38b6852b804add5bf86e699fc4c326d7 100644
+--- a/qcom/opensource/display-drivers/msm/dsi/dsi_drm.c
++++ b/qcom/opensource/display-drivers/msm/dsi/dsi_drm.c
+@@ -1321,9 +1321,9 @@ int dsi_conn_post_kickoff(struct drm_connector *connector,
+ 	display = c_bridge->display;
+ 	dyn_clk_caps = &(display->panel->dyn_clk_caps);
+ 
+-	pf_time_in_us = sde_encoder_get_programmed_fetch_time(encoder);
+-
+ 	if (adj_mode.dsi_mode_flags & DSI_MODE_FLAG_VRR) {
++		pf_time_in_us = max(sde_encoder_get_programmed_fetch_time(encoder),
++				display->panel->mi.dfps_min_latch_delay_us);
+ 		m_ctrl = &display->ctrl[display->clk_master_idx];
+ 		ctrl_version = m_ctrl->ctrl->version;
+ 		rc = dsi_ctrl_timing_db_update(m_ctrl->ctrl, false, pf_time_in_us);
+diff --git a/qcom/opensource/display-drivers/msm/dsi/dsi_panel.c b/qcom/opensource/display-drivers/msm/dsi/dsi_panel.c
+index e6f30243f537c5fe278014e2d52ddc1ce2dbe98b..fe54cb6be06f90b84fd3911e4010b535fee256fb 100644
+--- a/qcom/opensource/display-drivers/msm/dsi/dsi_panel.c
++++ b/qcom/opensource/display-drivers/msm/dsi/dsi_panel.c
+@@ -5,11 +5,13 @@
+  */
+ 
+ #include <linux/delay.h>
++#include <linux/dsi_panel_touch.h>
+ #include <linux/slab.h>
+ #include <linux/gpio.h>
+ #include <linux/of_gpio.h>
+ #include <linux/pinctrl/consumer.h>
+ #include <linux/pwm.h>
++#include <linux/reboot.h>
+ #include <video/mipi_display.h>
+ 
+ #include "dsi_panel.h"
+@@ -73,41 +75,42 @@ static int dsi_vdc_create_pps_buf_cmd(struct msm_display_vdc_info *vdc,
+ 			size);
+ }
+ 
+-static int dsi_panel_vreg_get(struct dsi_panel *panel)
++static void dsi_panel_put_vregs(struct dsi_regulator_info *info, int count)
++{
++	while (count--) {
++		devm_regulator_put(info->vregs[count].vreg);
++		info->vregs[count].vreg = NULL;
++	}
++}
++
++static int dsi_panel_get_vregs(struct dsi_panel *panel, struct dsi_regulator_info *info)
+ {
+-	int rc = 0;
+ 	int i;
+-	struct regulator *vreg = NULL;
+ 
+-	for (i = 0; i < panel->power_info.count; i++) {
+-		vreg = devm_regulator_get(panel->parent,
+-					  panel->power_info.vregs[i].vreg_name);
+-		rc = PTR_ERR_OR_ZERO(vreg);
+-		if (rc) {
+-			DSI_ERR("failed to get %s regulator\n",
+-			       panel->power_info.vregs[i].vreg_name);
+-			goto error_put;
+-		}
+-		panel->power_info.vregs[i].vreg = vreg;
+-	}
++	for (i = 0; i < info->count; i++) {
++		struct dsi_vreg *vreg = &info->vregs[i];
+ 
+-	return rc;
+-error_put:
+-	for (i = i - 1; i >= 0; i--) {
+-		devm_regulator_put(panel->power_info.vregs[i].vreg);
+-		panel->power_info.vregs[i].vreg = NULL;
++		vreg->vreg = devm_regulator_get(panel->parent, vreg->vreg_name);
++		if (IS_ERR(vreg->vreg)) {
++			DSI_ERR("failed to get %s regulator\n", vreg->vreg_name);
++			dsi_panel_put_vregs(info, i);
++			return PTR_ERR(vreg->vreg);
++		}
+ 	}
+-	return rc;
++	return 0;
+ }
+ 
+-static int dsi_panel_vreg_put(struct dsi_panel *panel)
++static int dsi_panel_vreg_get(struct dsi_panel *panel)
+ {
+-	int rc = 0;
+-	int i;
++	int rc;
+ 
+-	for (i = panel->power_info.count - 1; i >= 0; i--)
+-		devm_regulator_put(panel->power_info.vregs[i].vreg);
++	rc = dsi_panel_get_vregs(panel, &panel->power_info);
++	if (rc)
++		return rc;
+ 
++	rc = dsi_panel_get_vregs(panel, &panel->touch_power_info);
++	if (rc)
++		dsi_panel_put_vregs(&panel->power_info, panel->power_info.count);
+ 	return rc;
+ }
+ 
+@@ -362,6 +365,11 @@ static int dsi_panel_power_on(struct dsi_panel *panel)
+ 				panel->name, rc);
+ 		goto exit;
+ 	}
++	if (panel->touch_power_info.refcount) {
++		rc = dsi_pwr_enable_regulator(&panel->touch_power_info, false);
++		if (rc)
++			goto error_disable_vregs;
++	}
+ 
+ 	rc = dsi_panel_set_pinctrl_state(panel, true);
+ 	if (rc) {
+@@ -399,6 +407,22 @@ exit:
+ static int dsi_panel_power_off(struct dsi_panel *panel)
+ {
+ 	int rc = 0;
++	bool keep_touch = panel->touch_power_info.count &&
++		READ_ONCE(panel->touch_gesture_enabled) &&
++		!panel->touch_shutdown &&
++		!atomic_read(&panel->esd_recovery_pending);
++	int touch_rc = 0;
++
++	/* Hand off voltage, load and enable votes before dropping panel power. */
++	if (keep_touch && !panel->touch_power_info.refcount) {
++		touch_rc = dsi_pwr_enable_regulator(&panel->touch_power_info, true);
++		if (touch_rc)
++			keep_touch = false;
++	} else if (!keep_touch && panel->touch_power_info.refcount) {
++		rc = dsi_pwr_enable_regulator(&panel->touch_power_info, false);
++		if (rc)
++			return rc;
++	}
+ 
+ 	if (gpio_is_valid(panel->reset_config.disp_en_gpio))
+ 		gpio_set_value(panel->reset_config.disp_en_gpio, 0);
+@@ -407,7 +431,7 @@ static int dsi_panel_power_off(struct dsi_panel *panel)
+ 		mdelay(panel->mi.power_off_delay_ms[0]);
+ 
+ 	if (gpio_is_valid(panel->reset_config.reset_gpio) &&
+-					!panel->reset_gpio_always_on)
++					!panel->reset_gpio_always_on && !keep_touch)
+ 		gpio_set_value(panel->reset_config.reset_gpio, 0);
+ 
+ 	if (gpio_is_valid(panel->reset_config.lcd_mode_sel_gpio))
+@@ -423,7 +447,7 @@ static int dsi_panel_power_off(struct dsi_panel *panel)
+ 	if (panel->mi.power_off_delay_ms[1])
+ 		mdelay(panel->mi.power_off_delay_ms[1]);
+ 
+-	rc = dsi_panel_set_pinctrl_state(panel, false);
++	rc = keep_touch ? 0 : dsi_panel_set_pinctrl_state(panel, false);
+ 	if (rc) {
+ 		DSI_ERR("[%s] failed set pinctrl state, rc=%d\n", panel->name,
+ 		       rc);
+@@ -434,9 +458,41 @@ static int dsi_panel_power_off(struct dsi_panel *panel)
+ 		DSI_ERR("[%s] failed to enable vregs, rc=%d\n",
+ 				panel->name, rc);
+ 
+-	return rc;
++	return rc ?: touch_rc;
++}
++
++static int dsi_panel_touch_reboot(struct notifier_block *nb,
++				  unsigned long action, void *data)
++{
++	struct dsi_panel *panel = container_of(nb, struct dsi_panel, touch_reboot);
++
++	mutex_lock(&panel->panel_lock);
++	panel->touch_shutdown = true;
++	/* DRM may already have blanked the panel before device shutdown. */
++	if (panel->touch_power_info.refcount) {
++		if (gpio_is_valid(panel->reset_config.reset_gpio) &&
++				!panel->reset_gpio_always_on)
++			gpio_set_value(panel->reset_config.reset_gpio, 0);
++		dsi_panel_set_pinctrl_state(panel, false);
++		dsi_pwr_enable_regulator(&panel->touch_power_info, false);
++	}
++	mutex_unlock(&panel->panel_lock);
++	return NOTIFY_DONE;
+ }
+-static int dsi_panel_tx_cmds(struct dsi_panel *panel,
++
++void dsi_panel_set_touch_gesture(struct drm_panel *drm_panel, bool enabled)
++{
++	struct dsi_panel *panel;
++
++	if (!drm_panel)
++		return;
++	panel = container_of(drm_panel, struct dsi_panel, drm_panel);
++
++	/* Touch callbacks can run from a panel notifier with panel_lock held. */
++	WRITE_ONCE(panel->touch_gesture_enabled, enabled);
++}
++EXPORT_SYMBOL_GPL(dsi_panel_set_touch_gesture);
++int dsi_panel_tx_cmds(struct dsi_panel *panel,
+ 		struct dsi_panel_cmd_set *set, enum dsi_cmd_set_type type)
+ {
+ 	int rc = 0, i = 0;
+@@ -654,6 +710,35 @@ error:
+ 	return rc;
+ }
+ 
++static int dsi_panel_update_wled_backlight(struct dsi_panel *panel, u32 bl_lvl)
++{
++	struct dsi_backlight_config *bl = &panel->bl_config;
++	const struct dsi_panel_cmd_set *sets;
++	int rc;
++
++	if (!panel->cur_mode || !panel->cur_mode->priv_info)
++		return backlight_device_set_brightness(bl->raw_bd, bl_lvl);
++
++	sets = panel->cur_mode->priv_info->cmd_sets;
++	if (!sets[DSI_CMD_SET_MI_INSERT_BLACK].count ||
++	    !sets[DSI_CMD_SET_MI_EXIT_BLACK].count)
++		return backlight_device_set_brightness(bl->raw_bd, bl_lvl);
++
++	if (!bl_lvl) {
++		bl->black_frame_cleared = false;
++		dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_MI_INSERT_BLACK);
++		/* Let the panel go black before disabling the backlight. */
++		usleep_range(6000, 6010);
++	}
++
++	rc = backlight_device_set_brightness(bl->raw_bd, bl_lvl);
++	if (!rc && bl_lvl && !bl->black_frame_cleared)
++		bl->black_frame_cleared =
++			!dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_MI_EXIT_BLACK);
++
++	return rc;
++}
++
+ int dsi_panel_set_backlight(struct dsi_panel *panel, u32 bl_lvl)
+ {
+ 	int rc = 0;
+@@ -665,7 +750,7 @@ int dsi_panel_set_backlight(struct dsi_panel *panel, u32 bl_lvl)
+ 	DSI_DEBUG("backlight type:%d lvl:%d\n", bl->type, bl_lvl);
+ 	switch (bl->type) {
+ 	case DSI_BACKLIGHT_WLED:
+-		rc = backlight_device_set_brightness(bl->raw_bd, bl_lvl);
++		rc = dsi_panel_update_wled_backlight(panel, bl_lvl);
+ 		break;
+ 	case DSI_BACKLIGHT_DCS:
+ 		rc = dsi_panel_update_backlight(panel, bl_lvl);
+@@ -1935,6 +2020,8 @@ const char *cmd_set_prop_map[DSI_CMD_SET_MAX] = {
+ 	"mi,mdss-dsi-fps-60-gamma-command",
+ 	"mi,mdss-dsi-fps-90-gamma-command",
+ 	"mi,mdss-dsi-fps-120-gamma-command",
++	"mi,mdss-dsi-insert-black-screen-command",
++	"mi,mdss-dsi-disable-insert-black-command",
+ };
+ 
+ const char *cmd_set_state_map[DSI_CMD_SET_MAX] = {
+@@ -1984,6 +2071,8 @@ const char *cmd_set_state_map[DSI_CMD_SET_MAX] = {
+ 	"mi,mdss-dsi-fps-60-gamma-command-state",
+ 	"mi,mdss-dsi-fps-90-gamma-command-state",
+ 	"mi,mdss-dsi-fps-120-gamma-command-state",
++	"mi,mdss-dsi-insert-black-screen-command-state",
++	"mi,mdss-dsi-disable-insert-black-command-state",
+ };
+ 
+ int dsi_panel_get_cmd_pkt_count(const char *data, u32 length, u32 *cnt)
+@@ -2089,9 +2178,9 @@ int dsi_panel_alloc_cmd_packets(struct dsi_panel_cmd_set *cmd,
+ 	return 0;
+ }
+ 
+-static int dsi_panel_parse_cmd_sets_sub(struct dsi_panel_cmd_set *cmd,
+-					enum dsi_cmd_set_type type,
+-					struct dsi_parser_utils *utils)
++int dsi_panel_parse_cmd_set(struct dsi_panel_cmd_set *cmd,
++		const char *name, const char *state_name,
++		struct dsi_parser_utils *utils)
+ {
+ 	int rc = 0;
+ 	u32 length = 0;
+@@ -2099,15 +2188,15 @@ static int dsi_panel_parse_cmd_sets_sub(struct dsi_panel_cmd_set *cmd,
+ 	const char *state;
+ 	u32 packet_count = 0;
+ 
+-	data = utils->get_property(utils->data, cmd_set_prop_map[type],
++	data = utils->get_property(utils->data, name,
+ 			&length);
+ 	if (!data) {
+-		DSI_DEBUG("%s commands not defined\n", cmd_set_prop_map[type]);
++		DSI_DEBUG("%s commands not defined\n", name);
+ 		rc = -ENOTSUPP;
+ 		goto error;
+ 	}
+ 
+-	DSI_DEBUG("type=%d, name=%s, length=%d\n", type, cmd_set_prop_map[type], length);
++	DSI_DEBUG("name=%s, length=%d\n", name, length);
+ 
+ 	print_hex_dump_debug("", DUMP_PREFIX_NONE, 8, 1, data, length, false);
+ 
+@@ -2116,7 +2205,7 @@ static int dsi_panel_parse_cmd_sets_sub(struct dsi_panel_cmd_set *cmd,
+ 		DSI_ERR("commands failed, rc=%d\n", rc);
+ 		goto error;
+ 	}
+-	DSI_DEBUG("[%s] packet-count=%d, %d\n", cmd_set_prop_map[type],
++	DSI_DEBUG("[%s] packet-count=%d, %d\n", name,
+ 		packet_count, length);
+ 
+ 	rc = dsi_panel_alloc_cmd_packets(cmd, packet_count);
+@@ -2132,28 +2221,39 @@ static int dsi_panel_parse_cmd_sets_sub(struct dsi_panel_cmd_set *cmd,
+ 		goto error_free_mem;
+ 	}
+ 
+-	state = utils->get_property(utils->data, cmd_set_state_map[type], NULL);
++	state = utils->get_property(utils->data, state_name, NULL);
+ 	if (!state || !strcmp(state, "dsi_lp_mode")) {
+ 		cmd->state = DSI_CMD_SET_STATE_LP;
+ 	} else if (!strcmp(state, "dsi_hs_mode")) {
+ 		cmd->state = DSI_CMD_SET_STATE_HS;
+ 	} else {
+ 		DSI_ERR("[%s] command state unrecognized-%s\n",
+-		       cmd_set_state_map[type], state);
++		       state_name, state);
++		rc = -EINVAL;
++		dsi_panel_destroy_cmd_packets(cmd);
+ 		goto error_free_mem;
+ 	}
+ 
+-	dsi_panel_mi_parse_cmd_update(cmd, cmd_set_prop_map[type], utils);
++	dsi_panel_mi_parse_cmd_update(cmd, name, utils);
+ 
+ 	return rc;
+ error_free_mem:
+ 	kfree(cmd->cmds);
+ 	cmd->cmds = NULL;
++	cmd->count = 0;
+ error:
+ 	return rc;
+ 
+ }
+ 
++static int dsi_panel_parse_cmd_sets_sub(struct dsi_panel_cmd_set *cmd,
++					enum dsi_cmd_set_type type,
++					struct dsi_parser_utils *utils)
++{
++	return dsi_panel_parse_cmd_set(cmd, cmd_set_prop_map[type],
++			cmd_set_state_map[type], utils);
++}
++
+ static int dsi_panel_parse_cmd_sets(
+ 		struct dsi_display_mode_priv_info *priv_info,
+ 		struct dsi_parser_utils *utils)
+@@ -2423,8 +2523,13 @@ static int dsi_panel_parse_jitter_config(
+ 
+ static int dsi_panel_parse_power_cfg(struct dsi_panel *panel)
+ {
+-	int rc = 0;
++	const char *prop = "mi,touch-gesture-supply";
++	struct dsi_parser_utils *utils = &panel->utils;
++	struct dsi_regulator_info *power = &panel->power_info;
++	struct dsi_vreg *touch;
++	const char *name;
+ 	char *supply_name;
++	int count, i, j, rc;
+ 
+ 	if (panel->host_config.ext_bridge_mode)
+ 		return 0;
+@@ -2434,15 +2539,45 @@ static int dsi_panel_parse_power_cfg(struct dsi_panel *panel)
+ 	else
+ 		supply_name = "qcom,panel-sec-supply-entries";
+ 
+-	rc = dsi_pwr_of_get_vreg_data(&panel->utils,
+-			&panel->power_info, supply_name);
++	rc = dsi_pwr_of_get_vreg_data(utils, power, supply_name);
+ 	if (rc) {
+ 		DSI_ERR("[%s] failed to parse vregs\n", panel->name);
+-		goto error;
++		return rc;
+ 	}
++	if (!utils->read_bool(utils->data, prop))
++		return 0;
+ 
+-error:
+-	return rc;
++	count = utils->count_strings(utils->data, prop);
++	if (count <= 0 || count > power->count)
++		return -EINVAL;
++	touch = kcalloc(count, sizeof(*touch), GFP_KERNEL);
++	if (!touch)
++		return -ENOMEM;
++
++	for (i = 0; i < count; i++) {
++		if (count == 1)
++			rc = utils->read_string(utils->data, prop, &name);
++		else
++			rc = utils->read_string_index(utils->data, prop, i, &name);
++		if (rc || !name)
++			goto invalid;
++		for (j = 0; j < i; j++)
++			if (!strcmp(name, touch[j].vreg_name))
++				goto invalid;
++		for (j = 0; j < power->count; j++)
++			if (!strcmp(name, power->vregs[j].vreg_name))
++				break;
++		if (j == power->count)
++			goto invalid;
++		touch[i] = power->vregs[j];
++	}
++	panel->touch_power_info.vregs = touch;
++	panel->touch_power_info.count = count;
++	return 0;
++
++invalid:
++	kfree(touch);
++	return -EINVAL;
+ }
+ 
+ int dsi_panel_get_io_resources(struct dsi_panel *panel,
+@@ -3838,6 +3973,9 @@ struct dsi_panel *dsi_panel_get(struct device *parent,
+ 
+ 	dsi_panel_parse_dsc_rc_profile(panel);
+ 	dsi_panel_mi_parse(panel);
++	rc = dsi_panel_mi_parse_fps_cmds(panel);
++	if (rc)
++		goto error;
+ 
+ 	rc = dsi_panel_parse_hdr_config(panel);
+ 	if (rc)
+@@ -3869,24 +4007,44 @@ struct dsi_panel *dsi_panel_get(struct device *parent,
+ 			NULL, DRM_MODE_CONNECTOR_DSI);
+ 	panel->mipi_device.dev.of_node = of_node;
+ 
+-	drm_panel_add(&panel->drm_panel);
+-
+ 	mutex_init(&panel->panel_lock);
++	if (panel->touch_power_info.count) {
++		panel->touch_reboot.notifier_call = dsi_panel_touch_reboot;
++		rc = register_reboot_notifier(&panel->touch_reboot);
++		if (rc) {
++			dsi_panel_put_vregs(&panel->touch_power_info, panel->touch_power_info.count);
++			dsi_panel_put_vregs(&panel->power_info, panel->power_info.count);
++			goto error;
++		}
++	}
++	drm_panel_add(&panel->drm_panel);
+ 
+ 	return panel;
+ error:
++	dsi_panel_mi_free_fps_cmds(panel);
++	kfree(panel->touch_power_info.vregs);
++	kfree(panel->power_info.vregs);
+ 	kfree(panel);
+ 	return ERR_PTR(rc);
+ }
+ 
+ void dsi_panel_put(struct dsi_panel *panel)
+ {
++	if (panel->touch_power_info.count)
++		unregister_reboot_notifier(&panel->touch_reboot);
++	dsi_panel_mi_free_fps_cmds(panel);
+ 	drm_panel_remove(&panel->drm_panel);
+ 
+ 	/* free resources allocated for ESD check */
+ 	dsi_panel_esd_config_deinit(&panel->esd_config);
+ 
+ 	kfree(panel->avr_caps.avr_step_fps_list);
++	if (panel->touch_power_info.refcount)
++		dsi_pwr_enable_regulator(&panel->touch_power_info, false);
++	dsi_panel_put_vregs(&panel->touch_power_info, panel->touch_power_info.count);
++	dsi_panel_put_vregs(&panel->power_info, panel->power_info.count);
++	kfree(panel->touch_power_info.vregs);
++	kfree(panel->power_info.vregs);
+ 	kfree(panel);
+ }
+ 
+@@ -3975,10 +4133,6 @@ int dsi_panel_drv_deinit(struct dsi_panel *panel)
+ 		DSI_ERR("[%s] failed to deinit gpios, rc=%d\n", panel->name,
+ 		       rc);
+ 
+-	rc = dsi_panel_vreg_put(panel);
+-	if (rc)
+-		DSI_ERR("[%s] failed to put regs, rc=%d\n", panel->name, rc);
+-
+ 	panel->host = NULL;
+ 	memset(&panel->mipi_device, 0x0, sizeof(panel->mipi_device));
+ 
+@@ -4992,6 +5146,7 @@ int dsi_panel_post_enable(struct dsi_panel *panel)
+ 	}
+ 
+ 	dsi_panel_mi_read_batch(panel);
++	dsi_panel_mi_fps_commands(panel);
+ 	dsi_panel_mi_fps_gamma(panel);
+ error:
+ 	mutex_unlock(&panel->panel_lock);
+@@ -5061,6 +5216,7 @@ int dsi_panel_disable(struct dsi_panel *panel)
+ 	}
+ 	panel->panel_initialized = false;
+ 	panel->power_mode = SDE_MODE_DPMS_OFF;
++	panel->bl_config.black_frame_cleared = false;
+ 
+ 	mutex_unlock(&panel->panel_lock);
+ 	return rc;
+diff --git a/qcom/opensource/display-drivers/msm/dsi/dsi_panel.h b/qcom/opensource/display-drivers/msm/dsi/dsi_panel.h
+index cd6828f3d9450bba8998cd848e20ae1bc3f48a87..812248d0c388ccc28aa3bedab72002640e1795cc 100644
+--- a/qcom/opensource/display-drivers/msm/dsi/dsi_panel.h
++++ b/qcom/opensource/display-drivers/msm/dsi/dsi_panel.h
+@@ -12,6 +12,7 @@
+ #include <linux/bitops.h>
+ #include <linux/errno.h>
+ #include <linux/backlight.h>
++#include <linux/notifier.h>
+ #include <drm/drm_panel.h>
+ #include <drm/msm_drm.h>
+ #include <drm/msm_drm_pp.h>
+@@ -153,6 +154,7 @@ struct dsi_backlight_config {
+ 	/* WLED params */
+ 	struct led_trigger *wled;
+ 	struct backlight_device *raw_bd;
++	bool black_frame_cleared;
+ 
+ 	/* DCS params */
+ 	bool lp_mode;
+@@ -245,6 +247,10 @@ struct dsi_panel {
+ 	u32 num_display_modes;
+ 
+ 	struct dsi_regulator_info power_info;
++	struct dsi_regulator_info touch_power_info;
++	struct notifier_block touch_reboot;
++	bool touch_gesture_enabled;
++	bool touch_shutdown;
+ 	struct dsi_backlight_config bl_config;
+ 	struct dsi_panel_reset_config reset_config;
+ 	struct dsi_pinctrl_info pinctrl;
+@@ -348,6 +354,13 @@ int dsi_panel_pre_prepare(struct dsi_panel *panel);
+ 
+ int dsi_panel_tx_status_offset_cmd(struct dsi_panel *panel);
+ 
++int dsi_panel_tx_cmds(struct dsi_panel *panel,
++		struct dsi_panel_cmd_set *set, enum dsi_cmd_set_type type);
++
++int dsi_panel_parse_cmd_set(struct dsi_panel_cmd_set *cmd,
++		const char *name, const char *state_name,
++		struct dsi_parser_utils *utils);
++
+ int dsi_panel_tx_cmd_set(struct dsi_panel *panel,
+ 		enum dsi_cmd_set_type type);
+ 
+diff --git a/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.c b/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.c
+index 00d83d770acc439fd128c0c6d5aee6d807583112..9f3d95cffb49e9a59fd963df31aa02411eb6e472 100644
+--- a/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.c
++++ b/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.c
+@@ -114,39 +114,50 @@ static void dsi_panel_mi_parse_lhbm(struct dsi_panel *panel)
+ 
+ static void dsi_panel_mi_parse_esd(struct dsi_panel *panel)
+ {
++	static const char * const properties[] = {
++		"mi,esd-err-irq-gpio",
++		"mi,esd-err-irq-gpio-second",
++	};
+ 	struct dsi_parser_utils *utils = &panel->utils;
+ 	struct dsi_panel_mi *mi = &panel->mi;
+ 	struct of_phandle_args args;
+-	u32 flags = 0;
+-	int gpio, rc;
++	int i, gpio, irq, rc;
+ 
+-	gpio = of_get_named_gpio(utils->data, "mi,esd-err-irq-gpio", 0);
+-	if (!gpio_is_valid(gpio))
+-		return;
++	mi->esd_ignore_in_doze = utils->read_bool(utils->data,
++			"mi,panel-ignore-esd-in-aod");
++	for (i = 0; i < ARRAY_SIZE(mi->esd_irqs); i++) {
++		struct dsi_panel_mi_esd_irq *esd = &mi->esd_irqs[i];
++		u32 flags = 0;
+ 
+-	if (!of_parse_phandle_with_args(utils->data, "mi,esd-err-irq-gpio",
+-			"#gpio-cells", 0, &args)) {
+-		if (args.args_count > 1)
+-			flags = args.args[1];
+-		of_node_put(args.np);
+-	}
++		gpio = of_get_named_gpio(utils->data, properties[i], 0);
++		if (!gpio_is_valid(gpio))
++			continue;
+ 
+-	rc = devm_gpio_request_one(panel->parent, gpio, GPIOF_IN,
+-			"esd_err_irq_gpio");
+-	if (rc) {
+-		DSI_ERR("[%s] failed to request esd gpio %d, rc=%d\n",
+-				panel->name, gpio, rc);
+-		return;
+-	}
++		irq = gpio_to_irq(gpio);
++		if (irq <= 0) {
++			DSI_ERR("[%s] failed to map esd gpio %d, rc=%d\n",
++					panel->name, gpio, irq);
++			continue;
++		}
+ 
+-	rc = gpio_to_irq(gpio);
+-	if (rc < 0)
+-		return;
++		if (!of_parse_phandle_with_args(utils->data, properties[i],
++				"#gpio-cells", 0, &args)) {
++			if (args.args_count > 1)
++				flags = args.args[1];
++			of_node_put(args.np);
++		}
+ 
+-	mi->esd_irq = rc;
+-	mi->esd_irq_flags = flags;
+-	mi->esd_ignore_in_doze = utils->read_bool(utils->data,
+-			"mi,panel-ignore-esd-in-aod");
++		rc = devm_gpio_request_one(panel->parent, gpio, GPIOF_IN,
++				properties[i]);
++		if (rc) {
++			DSI_ERR("[%s] failed to request esd gpio %d, rc=%d\n",
++					panel->name, gpio, rc);
++			continue;
++		}
++
++		esd->irq = irq;
++		esd->flags = flags;
++	}
+ }
+ 
+ static void dsi_panel_mi_update_gamma(struct dsi_panel *panel);
+@@ -251,6 +262,14 @@ void dsi_panel_mi_parse(struct dsi_panel *panel)
+ 	    utils->read_u32_array(utils->data, "mi,dfps-vfp", mi->dfps_vfp,
+ 			mi->dfps_vfp_count))
+ 		mi->dfps_vfp_count = 0;
++	mi->dfps_hfp_count = utils->count_u32_elems(utils->data, "mi,dfps-hfp");
++	if (mi->dfps_hfp_count <= 0 || mi->dfps_hfp_count % 2 ||
++	    mi->dfps_hfp_count > ARRAY_SIZE(mi->dfps_hfp) ||
++	    utils->read_u32_array(utils->data, "mi,dfps-hfp", mi->dfps_hfp,
++			mi->dfps_hfp_count))
++		mi->dfps_hfp_count = 0;
++	utils->read_u32(utils->data, "mi,dfps-min-latch-delay-us",
++			&mi->dfps_min_latch_delay_us);
+ }
+ 
+ void dsi_panel_mi_parse_cmd_update(struct dsi_panel_cmd_set *set,
+@@ -424,6 +443,7 @@ void dsi_panel_mi_reset_state(struct dsi_panel *panel)
+ 	panel->mi.gamma_updated = false;
+ 	panel->mi.gamma_pending = false;
+ 	panel->mi.bl_on = false;
++	panel->mi.fps_cmd_last_rate = 0;
+ 	if (panel->cur_mode)
+ 		panel->mi.last_fps = panel->cur_mode->timing.refresh_rate;
+ }
+@@ -678,19 +698,27 @@ int dsi_panel_mi_set_lhbm(struct dsi_panel *panel, u32 nits)
+ void dsi_panel_mi_esd_irq_ctrl(struct dsi_panel *panel, bool enable)
+ {
+ 	struct dsi_panel_mi *mi = &panel->mi;
++	int i, rc;
+ 
+-	if (!mi->esd_irq || mi->esd_irq_enabled == enable)
+-		return;
++	for (i = 0; i < ARRAY_SIZE(mi->esd_irqs); i++) {
++		struct dsi_panel_mi_esd_irq *esd = &mi->esd_irqs[i];
+ 
+-	if (enable) {
+-		enable_irq_wake(mi->esd_irq);
+-		enable_irq(mi->esd_irq);
+-	} else {
+-		disable_irq_wake(mi->esd_irq);
+-		disable_irq_nosync(mi->esd_irq);
+-	}
++		if (!esd->registered || esd->enabled == enable)
++			continue;
+ 
+-	mi->esd_irq_enabled = enable;
++		if (enable) {
++			rc = enable_irq_wake(esd->irq);
++			esd->wake_enabled = !rc;
++			enable_irq(esd->irq);
++		} else {
++			if (esd->wake_enabled) {
++				disable_irq_wake(esd->irq);
++				esd->wake_enabled = false;
++			}
++			disable_irq_nosync(esd->irq);
++		}
++		esd->enabled = enable;
++	}
+ }
+ 
+ enum dsi_cmd_set_type dsi_panel_mi_timing_switch_type(struct dsi_panel *panel)
+@@ -833,13 +861,171 @@ void dsi_panel_mi_fps_gamma(struct dsi_panel *panel)
+ 		DSI_ERR("[%s] failed to switch fps gamma\n", panel->name);
+ }
+ 
+-void dsi_panel_mi_override_dfps_vfp(struct dsi_panel *panel,
++static void dsi_panel_mi_free_fps_cmd_set(struct dsi_panel_cmd_set *set)
++{
++	dsi_panel_destroy_cmd_packets(set);
++	dsi_panel_dealloc_cmd_packets(set);
++	kfree(set->updates);
++	memset(set, 0, sizeof(*set));
++}
++
++void dsi_panel_mi_free_fps_cmds(struct dsi_panel *panel)
++{
++	struct dsi_panel_mi *mi = &panel->mi;
++	u32 i;
++
++	for (i = 0; i < mi->fps_cmd_count; i++)
++		dsi_panel_mi_free_fps_cmd_set(&mi->fps_cmds[i].commands);
++	dsi_panel_mi_free_fps_cmd_set(&mi->fps_clear);
++	kfree(mi->fps_cmds);
++	mi->fps_cmds = NULL;
++	mi->fps_cmd_count = 0;
++}
++
++int dsi_panel_mi_parse_fps_cmds(struct dsi_panel *panel)
++{
++	struct dsi_panel_mi *mi = &panel->mi;
++	struct dsi_dfps_capabilities *dfps = &panel->dfps_caps;
++	struct dsi_panel_cmd_set *set;
++	char name[64], state_name[72];
++	u32 i;
++	int rc;
++
++	if (!dfps->dfps_support)
++		return 0;
++
++	mi->fps_cmds = kcalloc(dfps->dfps_list_len, sizeof(*mi->fps_cmds),
++			GFP_KERNEL);
++	if (!mi->fps_cmds)
++		return -ENOMEM;
++	mi->fps_cmd_count = dfps->dfps_list_len;
++
++	for (i = 0; i < mi->fps_cmd_count; i++) {
++		mi->fps_cmds[i].fps = dfps->dfps_list[i];
++		set = &mi->fps_cmds[i].commands;
++		set->type = DSI_CMD_SET_TIMING_SWITCH;
++		snprintf(name, sizeof(name), "mi,mdss-dsi-fps-%u-command",
++				mi->fps_cmds[i].fps);
++		snprintf(state_name, sizeof(state_name), "%s-state", name);
++		rc = dsi_panel_parse_cmd_set(set, name, state_name, &panel->utils);
++		if (rc && rc != -ENOTSUPP) {
++			DSI_ERR("[%s] failed to parse %s, rc=%d\n", panel->name,
++					name, rc);
++			dsi_panel_mi_free_fps_cmds(panel);
++			return rc;
++		}
++	}
++
++	mi->fps_clear.type = DSI_CMD_SET_TIMING_SWITCH;
++	rc = dsi_panel_parse_cmd_set(&mi->fps_clear,
++			"mi,mdss-dsi-fps-clear-command",
++			"mi,mdss-dsi-fps-clear-command-state", &panel->utils);
++	if (rc && rc != -ENOTSUPP) {
++		DSI_ERR("[%s] failed to parse fps clear commands, rc=%d\n",
++				panel->name, rc);
++		dsi_panel_mi_free_fps_cmds(panel);
++		return rc;
++	}
++
++	return 0;
++}
++
++static struct dsi_panel_cmd_set *dsi_panel_mi_get_fps_commands(
++		struct dsi_panel *panel)
++{
++	struct dsi_panel_mi *mi = &panel->mi;
++	u32 i;
++
++	if (!panel->cur_mode)
++		return NULL;
++
++	for (i = 0; i < mi->fps_cmd_count; i++)
++		if (mi->fps_cmds[i].fps == panel->cur_mode->timing.refresh_rate &&
++		    mi->fps_cmds[i].commands.count)
++			return &mi->fps_cmds[i].commands;
++
++	return NULL;
++}
++
++bool dsi_panel_mi_has_fps_commands(struct dsi_panel *panel)
++{
++	return dsi_panel_mi_get_fps_commands(panel) != NULL;
++}
++
++/* Called with panel_lock held, before applying the new video timing. */
++bool dsi_panel_mi_send_fps_clear(struct dsi_panel *panel)
++{
++	struct dsi_panel_mi *mi = &panel->mi;
++	u32 rate = panel->cur_mode->timing.refresh_rate;
++	int rc;
++
++	if (!panel->panel_initialized || !mi->fps_clear.count ||
++	    mi->fps_cmd_last_rate != 60 || rate == 60 || rate == 120)
++		return false;
++
++	rc = dsi_panel_tx_cmds(panel, &mi->fps_clear, mi->fps_clear.type);
++	if (rc)
++		DSI_ERR("[%s] failed to clear 60 Hz state, rc=%d\n",
++				panel->name, rc);
++
++	return true;
++}
++
++/* Called with panel_lock held, once the new video timing is active. */
++void dsi_panel_mi_fps_commands(struct dsi_panel *panel)
++{
++	struct dsi_panel_cmd_set *set;
++	int rc;
++
++	if (!panel->panel_initialized)
++		return;
++
++	set = dsi_panel_mi_get_fps_commands(panel);
++	if (set) {
++		rc = dsi_panel_tx_cmds(panel, set, set->type);
++		if (rc)
++			DSI_ERR("[%s] failed to send %u Hz commands, rc=%d\n",
++					panel->name, panel->cur_mode->timing.refresh_rate, rc);
++		else
++			panel->mi.fps_cmd_last_rate = panel->cur_mode->timing.refresh_rate;
++	}
++}
++
++bool dsi_panel_mi_override_dfps_timing(struct dsi_panel *panel,
+ 		struct dsi_display_mode *mode)
+ {
+ 	struct dsi_panel_mi *mi = &panel->mi;
++	bool found = false;
+ 	int i;
+ 
+-	for (i = 0; i < mi->dfps_vfp_count; i += 2)
+-		if (mode->timing.refresh_rate == mi->dfps_vfp[i])
++	for (i = 0; i < mi->dfps_vfp_count; i += 2) {
++		if (mode->timing.refresh_rate == mi->dfps_vfp[i]) {
+ 			mode->timing.v_front_porch = mi->dfps_vfp[i + 1];
++			found = true;
++			break;
++		}
++	}
++	if (!found)
++		return false;
++
++	for (i = 0; i < mi->dfps_hfp_count; i += 2) {
++		if (mode->timing.refresh_rate == mi->dfps_hfp[i]) {
++			mode->timing.h_front_porch = mi->dfps_hfp[i + 1];
++			break;
++		}
++	}
++
++	return found;
++}
++
++bool dsi_panel_mi_has_dfps_hfp(struct dsi_panel *panel, u32 fps)
++{
++	struct dsi_panel_mi *mi = &panel->mi;
++	int i;
++
++	for (i = 0; i < mi->dfps_hfp_count; i += 2)
++		if (fps == mi->dfps_hfp[i])
++			return true;
++
++	return false;
+ }
+diff --git a/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.h b/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.h
+index a2d943cda60743e8020b47b41e6d29423f503239..6ee5769d2e612b1b51e4128e2323b44ab3eb8657 100644
+--- a/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.h
++++ b/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.h
+@@ -17,12 +17,25 @@ struct dsi_panel_cmd_set;
+ struct dsi_parser_utils;
+ struct dsi_display_mode;
+ 
++struct dsi_panel_mi_fps_cmd {
++	u32 fps;
++	struct dsi_panel_cmd_set commands;
++};
++
+ enum dsi_panel_mi_doze {
+ 	DSI_PANEL_MI_DOZE_OFF,
+ 	DSI_PANEL_MI_DOZE_LBM,
+ 	DSI_PANEL_MI_DOZE_HBM,
+ };
+ 
++struct dsi_panel_mi_esd_irq {
++	int irq;
++	u32 flags;
++	bool registered;
++	bool enabled;
++	bool wake_enabled;
++};
++
+ /**
+  * struct dsi_panel_mi - Xiaomi specific panel state
+  * @hbm_reg53:    The upper half of the backlight range is sent in HBM mode,
+@@ -46,9 +59,7 @@ enum dsi_panel_mi_doze {
+  * @lhbm_nits:    Active local HBM brightness, 0 if off.
+  * @lhbm_white:   Calibrated white gamma (register 0xD0).
+  * @lhbm_white_valid: @lhbm_white was provided by the bootloader.
+- * @esd_irq:      Interrupt of the panel error flag, 0 if not available.
+- * @esd_irq_flags: Trigger flags of @esd_irq.
+- * @esd_irq_enabled: @esd_irq is enabled.
++ * @esd_irqs:     Panel error lines; IRQ 0 means the line is unavailable.
+  * @esd_ignore_in_doze: Ignore panel errors while in doze.
+  * @dbv_skip:     Range of DBVs the panel can't display, mapped to the DBV below.
+  * @bl_sync_threshold: DBVs above this need the BL sync commands, 0 if unused.
+@@ -76,6 +87,13 @@ enum dsi_panel_mi_doze {
+  * @underflow_black: Show black instead of blue on video mode underflows.
+  * @dfps_vfp:     <fps vfp> pairs overriding the dynamic fps front porches.
+  * @dfps_vfp_count: Number of u32 in @dfps_vfp.
++ * @dfps_hfp:     <fps hfp> pairs in full display coordinates.
++ * @dfps_hfp_count: Number of u32 in @dfps_hfp.
++ * @dfps_min_latch_delay_us: Minimum delay before disabling DSI timing double buffering.
++ * @fps_cmds:     Panel commands selected by the active video refresh rate.
++ * @fps_cmd_count: Number of entries in @fps_cmds.
++ * @fps_clear:    Optional command set for leaving the 60 Hz panel state.
++ * @fps_cmd_last_rate: Last rate successfully written to the panel.
+  */
+ struct dsi_panel_mi {
+ 	bool hbm_reg53;
+@@ -101,9 +119,7 @@ struct dsi_panel_mi {
+ 	u8 lhbm_white[6];
+ 	bool lhbm_white_valid;
+ 
+-	int esd_irq;
+-	u32 esd_irq_flags;
+-	bool esd_irq_enabled;
++	struct dsi_panel_mi_esd_irq esd_irqs[2];
+ 	bool esd_ignore_in_doze;
+ 
+ 	u32 dbv_skip[2];
+@@ -135,8 +151,15 @@ struct dsi_panel_mi {
+ 	int vdc_update_count;
+ 
+ 	bool underflow_black;
+-	u32 dfps_vfp[8];
++	u32 dfps_vfp[16];
+ 	int dfps_vfp_count;
++	u32 dfps_hfp[16];
++	int dfps_hfp_count;
++	u32 dfps_min_latch_delay_us;
++	struct dsi_panel_mi_fps_cmd *fps_cmds;
++	u32 fps_cmd_count;
++	struct dsi_panel_cmd_set fps_clear;
++	u32 fps_cmd_last_rate;
+ };
+ 
+ void dsi_panel_mi_parse(struct dsi_panel *panel);
+@@ -171,11 +194,23 @@ void dsi_panel_mi_read_batch(struct dsi_panel *panel);
+ 
+ void dsi_panel_mi_update_on_cmds(struct dsi_panel *panel);
+ 
++int dsi_panel_mi_parse_fps_cmds(struct dsi_panel *panel);
++
++void dsi_panel_mi_free_fps_cmds(struct dsi_panel *panel);
++
++bool dsi_panel_mi_has_fps_commands(struct dsi_panel *panel);
++
++void dsi_panel_mi_fps_commands(struct dsi_panel *panel);
++
++bool dsi_panel_mi_send_fps_clear(struct dsi_panel *panel);
++
+ bool dsi_panel_mi_has_fps_gamma(struct dsi_panel *panel);
+ 
+ void dsi_panel_mi_fps_gamma(struct dsi_panel *panel);
+ 
+-void dsi_panel_mi_override_dfps_vfp(struct dsi_panel *panel,
++bool dsi_panel_mi_override_dfps_timing(struct dsi_panel *panel,
+ 		struct dsi_display_mode *mode);
+ 
++bool dsi_panel_mi_has_dfps_hfp(struct dsi_panel *panel, u32 fps);
++
+ #endif /* _DSI_PANEL_MI_H_ */
+diff --git a/qcom/opensource/display-drivers/msm/dsi/dsi_pwr.c b/qcom/opensource/display-drivers/msm/dsi/dsi_pwr.c
+index d8d307fb51f608ef0cf9ac09a9bf65dcd7cc079e..2a87b046c806a5adc50fadbce3934c2efbc0f98e 100644
+--- a/qcom/opensource/display-drivers/msm/dsi/dsi_pwr.c
++++ b/qcom/opensource/display-drivers/msm/dsi/dsi_pwr.c
+@@ -381,8 +381,10 @@ int dsi_pwr_enable_regulator(struct dsi_regulator_info *regs, bool enable)
+ 	if (enable) {
+ 		if (regs->refcount == 0) {
+ 			rc = dsi_pwr_enable_vregs(regs, true);
+-			if (rc)
++			if (rc) {
+ 				DSI_ERR("failed to enable regulators\n");
++				return rc;
++			}
+ 		}
+ 		regs->refcount++;
+ 	} else {
+diff --git a/qcom/opensource/display-drivers/msm/sde/sde_connector.c b/qcom/opensource/display-drivers/msm/sde/sde_connector.c
+index c3546d4d833b8c5875356377da5e2a35069fa76e..1b36af51a464a3d658f9ec3acca997bcd638b85d 100644
+--- a/qcom/opensource/display-drivers/msm/sde/sde_connector.c
++++ b/qcom/opensource/display-drivers/msm/sde/sde_connector.c
+@@ -1272,6 +1272,8 @@ int sde_connector_clk_ctrl(struct drm_connector *connector, bool enable)
+ 	return rc;
+ }
+ 
++static void sde_connector_unregister_esd_irq(struct sde_connector *c_conn);
++
+ void sde_connector_destroy(struct drm_connector *connector)
+ {
+ 	struct sde_connector *c_conn;
+@@ -1283,6 +1285,8 @@ void sde_connector_destroy(struct drm_connector *connector)
+ 
+ 	c_conn = to_sde_connector(connector);
+ 
++	sde_connector_unregister_esd_irq(c_conn);
++
+ 	/* cancel if any pending esd work */
+ 	sde_connector_schedule_status_work(connector, false);
+ 
+@@ -2867,6 +2871,11 @@ static irqreturn_t sde_connector_esd_err_irq(int irq, void *data)
+ 		mutex_unlock(&panel->panel_lock);
+ 		return IRQ_HANDLED;
+ 	}
++	/* Both error lines can assert for the same panel fault. */
++	if (atomic_xchg(&panel->esd_recovery_pending, 1)) {
++		mutex_unlock(&panel->panel_lock);
++		return IRQ_HANDLED;
++	}
+ 	mutex_unlock(&panel->panel_lock);
+ 
+ 	SDE_ERROR("%s panel error flag raised\n", display->display_type);
+@@ -2885,28 +2894,63 @@ static irqreturn_t sde_connector_esd_err_irq(int irq, void *data)
+ 	return IRQ_HANDLED;
+ }
+ 
+-static void sde_connector_register_esd_irq(struct sde_connector *c_conn)
++static void sde_connector_unregister_esd_irq(struct sde_connector *c_conn)
+ {
+ 	struct dsi_display *display = c_conn->display;
+ 	struct dsi_panel *panel;
+-	int rc;
++	int irqs[2] = { 0 };
++	int i;
+ 
+ 	if (c_conn->connector_type != DRM_MODE_CONNECTOR_DSI || !display ||
+ 	    !display->panel)
+ 		return;
+ 
+ 	panel = display->panel;
+-	if (!panel->mi.esd_irq)
++	mutex_lock(&panel->panel_lock);
++	dsi_panel_mi_esd_irq_ctrl(panel, false);
++	for (i = 0; i < ARRAY_SIZE(panel->mi.esd_irqs); i++) {
++		struct dsi_panel_mi_esd_irq *esd = &panel->mi.esd_irqs[i];
++
++		if (!esd->registered)
++			continue;
++		irqs[i] = esd->irq;
++		esd->registered = false;
++	}
++	mutex_unlock(&panel->panel_lock);
++
++	/* IRQ threads take panel_lock, so drain them after dropping it. */
++	for (i = 0; i < ARRAY_SIZE(irqs); i++)
++		if (irqs[i])
++			devm_free_irq(c_conn->base.dev->dev, irqs[i], c_conn);
++}
++
++static void sde_connector_register_esd_irq(struct sde_connector *c_conn)
++{
++	struct dsi_display *display = c_conn->display;
++	struct dsi_panel *panel;
++	int i, rc;
++
++	if (c_conn->connector_type != DRM_MODE_CONNECTOR_DSI || !display ||
++	    !display->panel)
+ 		return;
+ 
+-	irq_set_status_flags(panel->mi.esd_irq, IRQ_NOAUTOEN);
+-	rc = devm_request_threaded_irq(c_conn->base.dev->dev, panel->mi.esd_irq,
+-			NULL, sde_connector_esd_err_irq,
+-			panel->mi.esd_irq_flags | IRQF_ONESHOT,
+-			"esd_err_irq", c_conn);
+-	if (rc) {
+-		SDE_ERROR("failed to request esd irq, rc=%d\n", rc);
+-		panel->mi.esd_irq = 0;
++	panel = display->panel;
++	for (i = 0; i < ARRAY_SIZE(panel->mi.esd_irqs); i++) {
++		struct dsi_panel_mi_esd_irq *esd = &panel->mi.esd_irqs[i];
++
++		if (!esd->irq)
++			continue;
++
++		rc = devm_request_threaded_irq(c_conn->base.dev->dev, esd->irq,
++				NULL, sde_connector_esd_err_irq,
++				esd->flags | IRQF_ONESHOT | IRQF_NO_AUTOEN,
++				"esd_err_irq", c_conn);
++		if (rc) {
++			SDE_ERROR("failed to request esd irq %d, rc=%d\n", esd->irq, rc);
++			sde_connector_unregister_esd_irq(c_conn);
++			return;
++		}
++		esd->registered = true;
+ 	}
+ }
+ 
+diff --git a/qcom/opensource/display-drivers/msm/sde/sde_encoder.c b/qcom/opensource/display-drivers/msm/sde/sde_encoder.c
+index 9a55c03598c67ee9900ad6aabfa2fcf2539ac3f2..f0d62e727aa562ec05aa250fe58840ea6f495a6a 100644
+--- a/qcom/opensource/display-drivers/msm/sde/sde_encoder.c
++++ b/qcom/opensource/display-drivers/msm/sde/sde_encoder.c
+@@ -5085,33 +5085,25 @@ static void _sde_encoder_vid_wait_for_active(struct sde_encoder_virt *sde_enc)
+ 	}
+ }
+ 
+-/* Xiaomi video mode panels need a gamma update matching the new refresh rate */
+-static void _sde_encoder_mi_fps_gamma(struct sde_encoder_virt *sde_enc)
++static struct dsi_panel *_sde_encoder_mi_vrr_panel(struct sde_encoder_virt *sde_enc)
+ {
+ 	struct drm_bridge *bridge;
+ 	struct dsi_bridge *c_bridge;
+-	struct dsi_panel *panel;
+ 
+ 	if (sde_enc->disp_info.intf_type != DRM_MODE_CONNECTOR_DSI ||
+ 	    !sde_encoder_check_curr_mode(&sde_enc->base, MSM_DISPLAY_VIDEO_MODE))
+-		return;
++		return NULL;
+ 
+ 	bridge = drm_bridge_chain_get_first_bridge(&sde_enc->base);
+ 	if (!bridge)
+-		return;
++		return NULL;
+ 
+ 	c_bridge = container_of(bridge, struct dsi_bridge, base);
+-	if (!c_bridge->display || !c_bridge->display->panel ||
++	if (!c_bridge->display ||
+ 	    !(c_bridge->dsi_mode.dsi_mode_flags & DSI_MODE_FLAG_VRR))
+-		return;
++		return NULL;
+ 
+-	panel = c_bridge->display->panel;
+-	mutex_lock(&panel->panel_lock);
+-	if (dsi_panel_mi_has_fps_gamma(panel)) {
+-		_sde_encoder_vid_wait_for_active(sde_enc);
+-		dsi_panel_mi_fps_gamma(panel);
+-	}
+-	mutex_unlock(&panel->panel_lock);
++	return c_bridge->display->panel;
+ }
+ 
+ void sde_encoder_kickoff(struct drm_encoder *drm_enc, bool config_changed)
+@@ -5119,6 +5111,8 @@ void sde_encoder_kickoff(struct drm_encoder *drm_enc, bool config_changed)
+ 	struct sde_encoder_virt *sde_enc;
+ 	struct sde_encoder_phys *phys;
+ 	struct sde_kms *sde_kms;
++	struct dsi_panel *panel;
++	bool send_fps_commands = false;
+ 	unsigned int i;
+ 
+ 	if (!drm_enc) {
+@@ -5151,7 +5145,21 @@ void sde_encoder_kickoff(struct drm_encoder *drm_enc, bool config_changed)
+ 	}
+ 	if (sde_enc->cur_master)
+ 		_sde_encoder_update_retire_txq(sde_enc->cur_master, sde_kms);
+-	_sde_encoder_mi_fps_gamma(sde_enc);
++
++	panel = _sde_encoder_mi_vrr_panel(sde_enc);
++	if (panel) {
++		mutex_lock(&panel->panel_lock);
++		send_fps_commands = dsi_panel_mi_has_fps_commands(panel);
++		if (send_fps_commands || dsi_panel_mi_has_fps_gamma(panel))
++			_sde_encoder_vid_wait_for_active(sde_enc);
++		if (send_fps_commands && dsi_panel_mi_send_fps_clear(panel)) {
++			sde_encoder_wait_for_event(drm_enc, MSM_ENC_VBLANK);
++			_sde_encoder_vid_wait_for_active(sde_enc);
++		}
++		dsi_panel_mi_fps_gamma(panel);
++		if (!send_fps_commands)
++			mutex_unlock(&panel->panel_lock);
++	}
+ 
+ 	/* All phys encs are ready to go, trigger the kickoff */
+ 	_sde_encoder_kickoff_phys(sde_enc, config_changed);
+@@ -5163,6 +5171,11 @@ void sde_encoder_kickoff(struct drm_encoder *drm_enc, bool config_changed)
+ 			phys->ops.handle_post_kickoff(phys);
+ 	}
+ 
++	if (send_fps_commands) {
++		dsi_panel_mi_fps_commands(panel);
++		mutex_unlock(&panel->panel_lock);
++	}
++
+ 	if (sde_enc->autorefresh_solver_disable &&
+ 			!_sde_encoder_is_autorefresh_enabled(sde_enc))
+ 		_sde_encoder_update_rsc_client(drm_enc, true);
+-- 
+2.56.1
+

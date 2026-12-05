@@ -1,14 +1,14 @@
-From 92b8f6ff795373ef6137170e126f643c42d4d45a Mon Sep 17 00:00:00 2001
+From cddc54da2ce0984577d57184ec450247b5122750 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:34:03 +0800
-Subject: [PATCH 4/6] camera: Add support for Xiaomi Pad 6 Pro (liuqin|M81)
+Subject: [PATCH 4/7] camera: Add support for Xiaomi Pad 6 Pro (liuqin|M81)
 
 Include the tablet sensor supplies, CCI buses and pinctrl in the Cape
 overlay. Describe shared RESET and MCLK2 with TLMM offsets 126 and 102.
 The old global GPIO numbers no longer match on a dynamically numbered
 gpiochip; the resource manager must resolve both pins at probe time.
 
-Source-commit: 29fdae98648fc2420b183858ebfe2a5de0d8cb72
+Source-commit: be64c53a23a4406e24060b7a0022c23271ee4fe2
 Signed-off-by: ltdq <cyzi7777@163.com>
 ---
  qcom/camera/liuqin-sm8475-camera-sensor.dtsi | 533 +++++++++++++++++++

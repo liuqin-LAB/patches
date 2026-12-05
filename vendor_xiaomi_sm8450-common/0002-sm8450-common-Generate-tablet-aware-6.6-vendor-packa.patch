@@ -1,13 +1,12 @@
-From 74b21c0aeeffc525a230c50e3e576f6782e7346d Mon Sep 17 00:00:00 2001
+From 31726f8d51182a98dd32e2648deb704bc430e07c Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:46:45 +0800
-Subject: [PATCH 2/2] sm8450-common: Generate tablet-aware vendor package lists
+Subject: [PATCH 2/2] sm8450-common: Generate tablet-aware 6.6 vendor package
+ lists
 
-Regenerate Android.bp and sm8450-common-vendor.mk from the paired common and phone lists with extract-utils 9d3f68fc8d245b7ae72a9bd63ba0ab59e31579f4.
+Regenerate Android.bp and sm8450-common-vendor.mk for the 6.6 Parrot blobs with the paired 5.10 tablet guard and shared LOWI runtime. The paired device tree retains the 6.6-specific dependency closure; the extractor version is 9d3f68fc8d245b7ae72a9bd63ba0ab59e31579f4.
 
-Keep all 700 Soong module definitions unchanged. Guard phone installation with TARGET_IS_TABLET while retaining shared libraries and the Wi-Fi LOWI runtime on both products.
-
-Source-commit: 6af23c00009ada072280b510bb62ae414720494d
+Source-commit: 8823396a94c08b58d65f7c08212c3bdad67d10b2
 ---
  Android.bp              | 12632 +++++++++++++++++++-------------------
  sm8450-common-vendor.mk |   588 +-

@@ -1,0 +1,96 @@
+From 1a1cc665b943381d2f88f0f6bc709fb6b335786e Mon Sep 17 00:00:00 2001
+From: ltdq <cyzi7777@163.com>
+Date: Sat, 5 Dec 2026 17:39:40 +0800
+Subject: [PATCH 1/5] camera-kernel: Build ISPv3 with Kleaf
+
+Carry the corrected shared pinctrl handling from the existing 5.10 camera tree and add ISPv3 sources and headers to the DDK rule.
+
+Source-commit: df7455a80d5f0f2f925c201efc0cf110410b2d64
+
+Signed-off-by: ltdq <cyzi7777@163.com>
+---
+ qcom/opensource/camera-kernel/BUILD.bazel         |  1 +
+ qcom/opensource/camera-kernel/camera_modules.bzl  |  6 ++++++
+ .../cam_sensor_module/cam_res_mgr/cam_res_mgr.c   | 15 ++++++++-------
+ 3 files changed, 15 insertions(+), 7 deletions(-)
+
+diff --git a/qcom/opensource/camera-kernel/BUILD.bazel b/qcom/opensource/camera-kernel/BUILD.bazel
+index 66604819e229951cc9b70b2924ffc93aeb376f43..23f47afac618eced8e73587c1695a31dbed2ba61 100644
+--- a/qcom/opensource/camera-kernel/BUILD.bazel
++++ b/qcom/opensource/camera-kernel/BUILD.bazel
+@@ -101,6 +101,7 @@ driver_includes = [
+     "drivers/cam_sensor_module/cam_csiphy/include",
+     "drivers/cam_sensor_module/cam_eeprom",
+     "drivers/cam_sensor_module/cam_flash",
++    "drivers/cam_sensor_module/cam_ispv3",
+     "drivers/cam_sensor_module/cam_ois",
+     "drivers/cam_sensor_module/cam_res_mgr",
+     "drivers/cam_sensor_module/cam_sensor",
+diff --git a/qcom/opensource/camera-kernel/camera_modules.bzl b/qcom/opensource/camera-kernel/camera_modules.bzl
+index 93ef7cf1b18b7ea6dee0443e1584ac38a8419a3c..b34be2263eb40fa021b27a7a5d392a8f782f71b8 100644
+--- a/qcom/opensource/camera-kernel/camera_modules.bzl
++++ b/qcom/opensource/camera-kernel/camera_modules.bzl
+@@ -221,6 +221,12 @@ def _define_module(target, variant):
+                     "drivers/cam_sensor_module/cam_flash/cam_flash_soc.c",
+                 ],
+             },
++            "CONFIG_ISPV3": {
++                True: [
++                    "drivers/cam_sensor_module/cam_ispv3/cam_ispv3_dev.c",
++                    "drivers/cam_sensor_module/cam_ispv3/cam_ispv3_core.c",
++                ],
++            },
+             "CONFIG_SPECTRA_CUSTOM": {
+                 True: [
+                     "drivers/cam_cust/cam_custom_hw_mgr/cam_custom_hw1/cam_custom_sub_mod_soc.c",
+diff --git a/qcom/opensource/camera-kernel/drivers/cam_sensor_module/cam_res_mgr/cam_res_mgr.c b/qcom/opensource/camera-kernel/drivers/cam_sensor_module/cam_res_mgr/cam_res_mgr.c
+index cb7bd49cd77c3e05178359271be6ec4638897b59..48665a752ec5de7be3e5bd19e0bebc6a4935cbd8 100644
+--- a/qcom/opensource/camera-kernel/drivers/cam_sensor_module/cam_res_mgr/cam_res_mgr.c
++++ b/qcom/opensource/camera-kernel/drivers/cam_sensor_module/cam_res_mgr/cam_res_mgr.c
+@@ -727,7 +727,7 @@ static int cam_res_mgr_shared_pinctrl_init(
+ 	cam_res->pinctrl = devm_pinctrl_get(dev);
+ 	if (IS_ERR_OR_NULL(cam_res->pinctrl)) {
+ 		CAM_ERR(CAM_RES, "Pinctrl not available");
+-		return -EINVAL;
++		return cam_res->pinctrl ? PTR_ERR(cam_res->pinctrl) : -ENODEV;
+ 	}
+ 
+ 	for (i = 0; i < dt->num_shared_pctrl_gpio; i++) {
+@@ -748,18 +748,18 @@ static int cam_res_mgr_shared_pinctrl_init(
+ 		cam_res->pctrl_res[i].active =
+ 			pinctrl_lookup_state(cam_res->pinctrl,
+ 			pctrl_active);
+-		if (IS_ERR_OR_NULL(cam_res->pctrl_res[i].active)) {
++		if (IS_ERR(cam_res->pctrl_res[i].active)) {
+ 			CAM_ERR(CAM_RES,
+-				"Failed to get the active state pinctrl handle");
+-			return -EINVAL;
++				"Failed to get pinctrl state %s", pctrl_active);
++			return PTR_ERR(cam_res->pctrl_res[i].active);
+ 		}
+ 		cam_res->pctrl_res[i].suspend =
+ 			pinctrl_lookup_state(cam_res->pinctrl,
+ 			pctrl_suspend);
+-		if (IS_ERR_OR_NULL(cam_res->pctrl_res[i].active)) {
++		if (IS_ERR(cam_res->pctrl_res[i].suspend)) {
+ 			CAM_ERR(CAM_RES,
+-				"Failed to get the active state pinctrl handle");
+-			return -EINVAL;
++				"Failed to get pinctrl state %s", pctrl_suspend);
++			return PTR_ERR(cam_res->pctrl_res[i].suspend);
+ 		}
+ 		cam_res->pctrl_res[i].pstatus = PINCTRL_STATUS_GOT;
+ 	}
+@@ -943,6 +943,7 @@ static int cam_res_mgr_component_bind(struct device *dev,
+ 		CAM_ERR(CAM_RES,
+ 			"Error in parsing device tree, rc: %d", rc);
+ 		kfree(cam_res);
++		cam_res = NULL;
+ 		return rc;
+ 	}
+ 
+
+base-commit: 7c77ad05f438765447565a293afa75d56727b4d9
+-- 
+2.56.1
+

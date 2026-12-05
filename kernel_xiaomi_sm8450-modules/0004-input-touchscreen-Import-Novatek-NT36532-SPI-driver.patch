@@ -1,25 +1,25 @@
-From 3706cd77b70980c2175ae550f843920181d4e9e0 Mon Sep 17 00:00:00 2001
+From 3866275471285fb1850dac234c292938759d6c55 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:37:17 +0800
-Subject: [PATCH 8/9] input: touchscreen: Import Novatek NT36532 SPI driver
+Subject: [PATCH 4/5] input: touchscreen: Import Novatek NT36532 SPI driver
 
 Import the liuqin driver from the 5.10 tree before adapting its APIs and build integration for 6.6. Keep the existing touch driver build files.
 
-Ported-from: fa369d8353102e9c875c1c174b67cdf9dad1e812
+Ported-from: d1dc82fae96d0a7ed568aa66a218b498c6f32069
 
 Signed-off-by: ltdq <cyzi7777@163.com>
 
 Assisted-by: LLM
 ---
  .../opensource/touch-drivers/nt36532/Makefile |   10 +
- .../touch-drivers/nt36532/nt36xxx.c           | 3853 +++++++++++++++++
+ .../touch-drivers/nt36532/nt36xxx.c           | 3863 +++++++++++++++++
  .../touch-drivers/nt36532/nt36xxx.h           |  321 ++
  .../touch-drivers/nt36532/nt36xxx_ext_proc.c  | 1111 +++++
  .../touch-drivers/nt36532/nt36xxx_fw_update.c |  978 +++++
  .../touch-drivers/nt36532/nt36xxx_mem_map.h   |  670 +++
  .../nt36532/nt36xxx_mp_ctrlram.c              | 3017 +++++++++++++
  .../nt36532/nt36xxx_mp_ctrlram.h              | 1322 ++++++
- 8 files changed, 11282 insertions(+)
+ 8 files changed, 11292 insertions(+)
  create mode 100644 qcom/opensource/touch-drivers/nt36532/Makefile
  create mode 100644 qcom/opensource/touch-drivers/nt36532/nt36xxx.c
  create mode 100644 qcom/opensource/touch-drivers/nt36532/nt36xxx.h
@@ -31,13 +31,13 @@ Assisted-by: LLM
 
 diff --git a/qcom/opensource/touch-drivers/nt36532/Makefile b/qcom/opensource/touch-drivers/nt36532/Makefile
 new file mode 100644
-index 0000000000000000000000000000000000000000..32665c8c3fe499213223996816320b82c6e5f3e4
+index 0000000000000000000000000000000000000000..acc9dfba1e1693840898806a7492e91bbe36c88f
 --- /dev/null
 +++ b/qcom/opensource/touch-drivers/nt36532/Makefile
 @@ -0,0 +1,10 @@
 +# SPDX-License-Identifier: GPL-2.0-only
 +
-+ccflags-y += -I$(srctree)/drivers/input/touchscreen
++ccflags-y += -I$(srctree)/drivers/input/touchscreen -I$(src)/../../display-drivers/include
 +
 +obj-$(CONFIG_TOUCHSCREEN_NT36532_SPI) += nt36532_touch.o
 +
@@ -47,10 +47,10 @@ index 0000000000000000000000000000000000000000..32665c8c3fe499213223996816320b82
 +	nt36xxx_mp_ctrlram.o
 diff --git a/qcom/opensource/touch-drivers/nt36532/nt36xxx.c b/qcom/opensource/touch-drivers/nt36532/nt36xxx.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..1b1cfff1c9fada12f598fe27ef080b3b0a730bd7
+index 0000000000000000000000000000000000000000..02ded8e7e3d1b514b2ee8f8883f15384e3717b25
 --- /dev/null
 +++ b/qcom/opensource/touch-drivers/nt36532/nt36xxx.c
-@@ -0,0 +1,3853 @@
+@@ -0,0 +1,3863 @@
 +/*
 + * Copyright (C) 2010 - 2022 Novatek, Inc.
 + *
@@ -69,6 +69,7 @@ index 0000000000000000000000000000000000000000..1b1cfff1c9fada12f598fe27ef080b3b
 + *
 + */
 +#include <linux/kernel.h>
++#include <linux/kobject.h>
 +#include <linux/module.h>
 +#include <linux/interrupt.h>
 +#include <linux/irq.h>
@@ -82,6 +83,7 @@ index 0000000000000000000000000000000000000000..1b1cfff1c9fada12f598fe27ef080b3b
 +#include "nt36xxx.h"
 +
 +#include <drm/drm_panel.h>
++#include <linux/dsi_panel_touch.h>
 +#include <linux/soc/qcom/panel_event_notifier.h>
 +
 +#if NVT_TOUCH_ESD_PROTECT
@@ -134,13 +136,6 @@ index 0000000000000000000000000000000000000000..1b1cfff1c9fada12f598fe27ef080b3b
 +static void release_touch_event(void);
 +static void release_pen_event(void);
 +static void nvt_all_para_recovery(void);
-+
-+extern void dsi_panel_doubleclick_enable(bool on);
-+
-+static void nvt_panel_doubleclick_enable(struct nvt_ts_data *nvt, bool on)
-+{
-+	dsi_panel_doubleclick_enable(on);
-+}
 +
 +static void nvt_wait_for_transition(struct nvt_ts_data *nvt)
 +{
@@ -1329,26 +1324,41 @@ index 0000000000000000000000000000000000000000..1b1cfff1c9fada12f598fe27ef080b3b
 +	}
 +}
 +
-+/*******************************************************
-+Description:
-+	pen gesture key report function
-+	feature: off screen shorthand
-+return:
-+	n.a.
-+*******************************************************/
 +void nvt_ts_pen_gesture_report(uint8_t pen_gesture_id)
 +{
++	struct input_dev *pen = ts->pen_input_dev;
++	char *envp[] = { "NVT_PEN_GESTURE=single_tap", NULL };
++
 +	NVT_LOG("pen_gesture_id = %d\n", pen_gesture_id);
 +
-+	if (pen_gesture_id == PEN_GESTURE_ONE_CLICK &&
-+	    READ_ONCE(ts->pen_shorthand_enabled) &&
-+	    READ_ONCE(ts->pen_bluetooth_connect) &&
-+	    (READ_ONCE(ts->gesture_command) & BIT(1))) {
-+		input_report_key(ts->input_dev, KEY_WAKEUP, 1);
-+		input_sync(ts->input_dev);
-+		input_report_key(ts->input_dev, KEY_WAKEUP, 0);
-+		input_sync(ts->input_dev);
-+	}
++	if (pen_gesture_id != PEN_GESTURE_ONE_CLICK ||
++	    !READ_ONCE(ts->pen_shorthand_enabled) ||
++	    !READ_ONCE(ts->pen_bluetooth_connect) ||
++	    !(READ_ONCE(ts->gesture_command) & BIT(1)))
++		return;
++
++	/* The stock off-screen tap uses fixed coordinates and releases at distance 1. */
++	input_report_abs(pen, ABS_X, 1);
++	input_report_abs(pen, ABS_Y, 1);
++	input_report_abs(pen, ABS_PRESSURE, 1);
++	input_report_key(pen, BTN_TOUCH, 1);
++	input_report_abs(pen, ABS_TILT_X, 1);
++	input_report_abs(pen, ABS_TILT_Y, 1);
++	input_report_abs(pen, ABS_DISTANCE, 0);
++	input_report_key(pen, BTN_TOOL_PEN, 1);
++	input_sync(pen);
++
++	input_report_abs(pen, ABS_X, 0);
++	input_report_abs(pen, ABS_Y, 0);
++	input_report_abs(pen, ABS_PRESSURE, 0);
++	input_report_abs(pen, ABS_TILT_X, 0);
++	input_report_abs(pen, ABS_TILT_Y, 0);
++	input_report_abs(pen, ABS_DISTANCE, 1);
++	input_report_key(pen, BTN_TOUCH, 0);
++	input_report_key(pen, BTN_TOOL_PEN, 0);
++	input_sync(pen);
++
++	kobject_uevent_env(&ts->client->dev.kobj, KOBJ_CHANGE, envp);
 +}
 +#endif
 +
@@ -2273,7 +2283,7 @@ index 0000000000000000000000000000000000000000..1b1cfff1c9fada12f598fe27ef080b3b
 +	}
 +
 +	nvt->gesture_command = gesture_command;
-+	nvt_panel_doubleclick_enable(nvt, !!gesture_command);
++	dsi_panel_set_touch_gesture(active_panel, !!gesture_command);
 +}
 +
 +static int nvt_set_mode_value(void *private, enum touch_mode mode, int value)

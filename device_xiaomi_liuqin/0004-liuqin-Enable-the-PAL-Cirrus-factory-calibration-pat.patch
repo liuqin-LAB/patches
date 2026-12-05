@@ -1,7 +1,7 @@
-From 62b7ad68d288266c7536d10467931155ff571373 Mon Sep 17 00:00:00 2001
+From 799b168a1fe8538fb5ac464a81ca03f7019fdb51 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 01:03:38 +0800
-Subject: [PATCH 4/8] liuqin: Enable the PAL Cirrus factory calibration path
+Subject: [PATCH 4/5] liuqin: Enable the PAL Cirrus factory calibration path
 
 Select the 6.6 PAL implementation explicitly through Soong. Replace the legacy Make feature flag, which is not consumed by this PAL branch.
 ---
@@ -9,7 +9,7 @@ Select the 6.6 PAL implementation explicitly through Soong. Replace the legacy M
  1 file changed, 2 insertions(+)
 
 diff --git a/device.mk b/device.mk
-index e35fa4def83550540894ee7afc1f6a263ad8ae0d..14bc43314ab6b382ea14283d675fd9c7c1859f96 100644
+index 8298ea368e4a6feb12730f41de7482cf732994a1..7e2d770c13528733e4a2eee5ce03df722ecec8f2 100644
 --- a/device.mk
 +++ b/device.mk
 @@ -21,6 +21,8 @@ PRODUCT_AAPT_PREF_CONFIG := xxxhdpi

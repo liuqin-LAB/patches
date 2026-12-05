@@ -1,22 +1,22 @@
-From 2291280df6c6d2930a016fcb38be3dbf90800c8e Mon Sep 17 00:00:00 2001
+From 2e99375c104fd441d768ead9cc982ca0104947e3 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 01:31:55 +0800
-Subject: [PATCH 13/13] ARM64: configs: waipio: Enable liuqin accessory drivers
+Subject: [PATCH 12/12] ARM64: configs: waipio: Enable liuqin accessory drivers
 
 Build Nanosic, ISPV3 and KTZ8866 with the existing shared Waipio kernel. Keep one FPC platform module for both sensor profiles; NT36532 is selected by the external touch DDK group.
 
 Enable the dual fuel gauge and Xiaomi charger has_dp interface on the shared Waipio kernel, as in the downstream liuqin configuration.
 
-Source-commit: 065918edebffc653cfeeeeeef8d52fa0e51dbd2d
-Source-commit: 4aec1f45db515768733bdfa37bd17405abb11a65 (config only)
+Source-commit: 0548dd79812c17fef4efed7bd432ef23b19deed6
+Source-commit: 478f5599c603730d6b2de89824b40b9ac8fb19a6 (config only)
 Assisted-by: LLM
 ---
- arch/arm64/configs/vendor/waipio_perf.config | 6 ++++++
+ arch/arm64/configs/vendor/waipio_perf.config | 7 ++++++-
  waipio.bzl                                   | 4 ++++
- 2 files changed, 10 insertions(+)
+ 2 files changed, 10 insertions(+), 1 deletion(-)
 
 diff --git a/arch/arm64/configs/vendor/waipio_perf.config b/arch/arm64/configs/vendor/waipio_perf.config
-index b8c14097dc5ec90695238b37056941c725ade28c..6bf9e0bad21a627e5fa607dc6a68a777a726de7b 100644
+index b8c14097dc5ec90695238b37056941c725ade28c..86db32c74d9a50a9053a5c080a4fa1d0fb05699f 100644
 --- a/arch/arm64/configs/vendor/waipio_perf.config
 +++ b/arch/arm64/configs/vendor/waipio_perf.config
 @@ -303,17 +303,23 @@ CONFIG_USB_XHCI_SIDEBAND=m
@@ -43,6 +43,11 @@ index b8c14097dc5ec90695238b37056941c725ade28c..6bf9e0bad21a627e5fa607dc6a68a777
  CONFIG_MI_THERMAL_INTERFACE=m
  CONFIG_MI_THERMAL_MULTI_CHARGE=y
  CONFIG_MI_WIRELESS=y
+@@ -330,4 +336,3 @@ CONFIG_TOUCHSCREEN_SYNAPTICS_TCM_REFLASH=m
+ CONFIG_TOUCHSCREEN_SYNAPTICS_TCM_S3907=m
+ CONFIG_TOUCHSCREEN_SYNAPTICS_TCM_SPI=m
+ CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE=m
+-CONFIG_WIRELESS_REVERSE_CLOSE=y
 diff --git a/waipio.bzl b/waipio.bzl
 index 7e12111cf8225a80f494ad0e25299a9138be105b..ff7753df46214ddfa7470672d2a3f7e43ae62d2f 100644
 --- a/waipio.bzl

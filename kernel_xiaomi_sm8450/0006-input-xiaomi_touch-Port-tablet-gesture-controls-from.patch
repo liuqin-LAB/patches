@@ -1,20 +1,12 @@
-From 830ec87058a08299be08b5f0ef4b641ea4ca4db2 Mon Sep 17 00:00:00 2001
+From 030ba64c26f87d648706717dcf11370cfed14ffa Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:32:52 +0800
-Subject: [PATCH 07/13] input: xiaomi_touch: Add tablet gesture controls
+Subject: [PATCH 06/12] input: xiaomi_touch: Port tablet gesture controls from
+ 5.10
 
-Add stylus connection and pen-tap modes, and allow clients to receive
-gesture settings before suspend.
+Carry the 5.10 tablet gesture and stylus modes into the 6.6 touch framework. Use the 6.6 class interface.
 
-Serialize callbacks with client removal so unregister cannot race a
-mode update. Keep the applied one-shot state unchanged when the
-driver rejects an update.
-
-Change-Id: I2ca5de702ba0fd21c3f6b537f36b3a6d46e28d5a
-Signed-off-by: ltdq <cyzi7777@163.com>
-Assisted-by: LLM
-
-Source-commit: c22d1d01960e6bde5874061bebd348a91ca11aa0
+Source-commit: ac1776800a38e6e53a95f6989b68901eeacdeb50
 ---
  .../input/touchscreen/xiaomi/xiaomi_touch.c   | 110 +++++++++++++++---
  .../input/touchscreen/xiaomi/xiaomi_touch.h   |   2 +

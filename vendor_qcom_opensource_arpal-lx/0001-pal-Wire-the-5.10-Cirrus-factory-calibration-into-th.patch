@@ -1,20 +1,12 @@
-From 22fb7b43de7545e9a44627e885e29b24e9d7d10a Mon Sep 17 00:00:00 2001
+From 26d12a0b2b973ee8fa9a825018334ab2d33679f6 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 01:03:38 +0800
-Subject: [PATCH] pal: Restore Cirrus factory resistance calibration as a
- product option
+Subject: [PATCH] pal: Wire the 5.10 Cirrus factory calibration into the 6.6
+ PAL
 
-Apply persisted calibration after the hardware sound card is found. Preserve mono, stereo and alternate four-channel layouts, including liuqin TL/TR/BL/BR, and keep the path disabled by default.
+Import the fixed liuqin calibration helper from the 5.10 PAL. The 6.6 variant lacks the 5.10 calibration flag and initialization hook, so add an opt-in Soong switch and apply calibration once the audio card is discovered.
 
-Validate the file length and all resistance values before touching controls. Reopen a dedicated tinyalsa mixer for each readiness retry because its control list is cached at open. Report completion only after every channel is written.
-
-Based-on: aa9e27c72e2069520720db7bbd5fd1c30acbff16 (Arian)
-
-Source-commit: b34dc6fce5712203fe5bfefbe4a0d8c66ef042d9
-
-Source-commit: 56ffcd7f4520845dd451b8cb7e1525d7f20d3a80
-
-Source-commit: 8f55cc472849ab0799ed41e95e9c4ecc4eff0002
+Source-commit: 69617b7b5bdcf1ba324e7599f3bc60cefe725d3f
 ---
  Android.bp                               |   8 +-
  resource_manager/src/ResourceManager.cpp |  18 ++++

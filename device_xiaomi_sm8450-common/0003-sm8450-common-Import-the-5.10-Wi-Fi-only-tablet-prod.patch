@@ -1,15 +1,11 @@
-From 43e0837c897c0d9ceb1357c71a2fdf7d78b6889a Mon Sep 17 00:00:00 2001
+From 2824cfa73f72dff46721c8148d62878bbeed5e81 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:35:35 +0800
-Subject: [PATCH 3/4] sm8450-common: Support Wi-Fi-only tablets on kernel 6.6
+Subject: [PATCH 3/4] sm8450-common: Import the 5.10 Wi-Fi-only tablet product
 
-Retain the 64-bit-only product, AIDL Bluetooth audio and current mapper
-declarations. Keep the four per-SKU vendor manifests and include the
-phone manifest only when TARGET_IS_TABLET is not true, so tablets get
-common HALs without falling back to a common manifest. Tablets leave out
-cellular, IMS and secure-element services.
+Adapt the 5.10 common and phone manifest structure and tablet product guards to the 6.6 upstream. Keep the newer 64-bit-only product, AIDL Bluetooth audio, graphics mapper declarations and four per-SKU manifests.
 
-Source-commit: 486c6abb90fd1e73ebdf81cd737476a4e1d2a478
+Source-commit: 5da730cfadb520a0c10d60957f827949aa7e9f9f
 ---
  BoardConfigCommon.mk                  |  12 +
  common.mk                             |  77 +++++--

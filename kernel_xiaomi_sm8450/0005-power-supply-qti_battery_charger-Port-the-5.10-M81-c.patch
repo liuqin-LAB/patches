@@ -1,52 +1,19 @@
-From 2901427c4ccee416f9cf714227a4933864538c0c Mon Sep 17 00:00:00 2001
+From 82aaad48845e9889040d5ee5c68a994fa3dde75f Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
-Date: Mon, 30 Nov 2026 15:56:06 +0800
-Subject: [PATCH 14/14] power: supply: qti_battery_charger: Select pen and
- reverse charging from DT
+Date: Sat, 5 Dec 2026 17:40:24 +0800
+Subject: [PATCH 05/12] power: supply: qti_battery_charger: Port the 5.10 M81
+ charger
 
-Select the side stylus charger and the reverse wireless charging coil
-from their independent board properties. Gate their sysfs groups and
-platform uevents separately. The pen's firmware state and mode can be
-accessed through pen_chg_state and pen_chg_mode, with mode limited to
-0 and 1. Use a dedicated wakeup source for the active transmitter and
-synchronize its state once per charger event.
+Import the corrected M81 property identifiers, pen charger sysfs groups and notification handling from the 5.10 implementation. Keep the 6.6 const class callbacks, charger matching and GLINK request interface.
 
-Follow the M81 charger module from liuqin OS3.0.7.0.VMYCNXM.
-qti_battery_charger_main_m81.ko SHA-256:
-9301ca27f39b3ec1ec7cfd0a8f43761d5d5354c40f4f33f1dcfeea359639ac11
-
-Its add_xiaomi_uevent (.text+0x105b8) reads property 0x41 for the pen
-state, calls reverse_chg_mode_show (+0xbbdc) to update the wake hold,
-and maps raw charge levels below 100 to raw + 1. Keep pen_soc raw in
-sysfs. pen_mac_show (+0xb3cc) rejects missing high or low words.
-Zero-pad valid Bluetooth addresses to twelve hexadecimal digits.
-Restore the battery notification and short wake event on XM changes
-on M81 so userspace can receive updates during suspend transitions.
-
-Require live GLINK for pen data and transmitter control. Retain cached
-reads for the other power supply properties during subsystem restart.
-Build the change event in the XM worker and pass its environment to
-the platform kobject. This keeps the Android DEVTYPE filter while
-avoiding driver-private callbacks on unbind. Gate queueing and the
-M81 battery notification until probe completes, refresh on reconnect,
-and drain both XM and pen work before unregistering the class.
+Source-commit: 478f5599c603730d6b2de89824b40b9ac8fb19a6
 ---
- arch/arm64/configs/vendor/waipio_perf.config  |   1 -
  drivers/power/supply/Kconfig                  |   6 -
  drivers/power/supply/qti_battery_charger.c    | 231 +++++++-----
- drivers/power/supply/qti_battery_charger.h    |  17 +-
- .../power/supply/qti_battery_charger_xiaomi.c | 342 ++++++++++--------
- 5 files changed, 345 insertions(+), 252 deletions(-)
+ drivers/power/supply/qti_battery_charger.h    |  19 +-
+ .../power/supply/qti_battery_charger_xiaomi.c | 348 ++++++++++--------
+ 4 files changed, 349 insertions(+), 255 deletions(-)
 
-diff --git a/arch/arm64/configs/vendor/waipio_perf.config b/arch/arm64/configs/vendor/waipio_perf.config
-index 6bf9e0bad21a627e5fa607dc6a68a777a726de7b..86db32c74d9a50a9053a5c080a4fa1d0fb05699f 100644
---- a/arch/arm64/configs/vendor/waipio_perf.config
-+++ b/arch/arm64/configs/vendor/waipio_perf.config
-@@ -336,4 +336,3 @@ CONFIG_TOUCHSCREEN_SYNAPTICS_TCM_REFLASH=m
- CONFIG_TOUCHSCREEN_SYNAPTICS_TCM_S3907=m
- CONFIG_TOUCHSCREEN_SYNAPTICS_TCM_SPI=m
- CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE=m
--CONFIG_WIRELESS_REVERSE_CLOSE=y
 diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
 index e4ec3e66a655c5cba3aa81232a61caa2f7b69a3d..2521bcdc771ef61ec615cc70ce74df9e0fa25c51 100644
 --- a/drivers/power/supply/Kconfig
@@ -465,10 +432,21 @@ index 618653f984d8d90d832b66db79559084a6b25480..d7cd5537fb59fc11120cf072aab54917
  	debugfs_remove_recursive(bcdev->debugfs_dir);
  	class_unregister(&bcdev->battery_class);
 diff --git a/drivers/power/supply/qti_battery_charger.h b/drivers/power/supply/qti_battery_charger.h
-index cec99d873c0fbd67455de1cb9baac6807317212d..1b989716c20c717866d8e212c396a87a534892a1 100644
+index 17b263755c95072ac2f2f8faea1b7374e76ce5f7..1b989716c20c717866d8e212c396a87a534892a1 100644
 --- a/drivers/power/supply/qti_battery_charger.h
 +++ b/drivers/power/supply/qti_battery_charger.h
-@@ -581,9 +581,18 @@ struct battery_chg_match_data {
+@@ -208,10 +208,8 @@ enum xm_property_id {
+ 	XM_PROP_INPUT_SUSPEND,
+ 	XM_PROP_FASTCHGMODE,
+ 	XM_PROP_NIGHT_CHARGING,
+-#ifndef CONFIG_MI_CHARGER_M81
+ 	XM_PROP_BLANK_STATUS,
+ 	XM_PROP_SCREEN_CCTOG,
+-#endif /* !CONFIG_MI_CHARGER_M81 */
+ 	XM_PROP_SOC_DECIMAL,
+ 	XM_PROP_SOC_DECIMAL_RATE,
+ 	XM_PROP_QUICK_CHARGE_TYPE,
+@@ -583,9 +581,18 @@ struct battery_chg_match_data {
  	u32				batt_prop_count;
  };
  
@@ -487,7 +465,7 @@ index cec99d873c0fbd67455de1cb9baac6807317212d..1b989716c20c717866d8e212c396a87a
  	struct pmic_glink_client	*client;
  	struct mutex			rw_lock;
  	struct rw_semaphore		state_sem;
-@@ -610,6 +619,8 @@ struct battery_chg_dev {
+@@ -612,6 +619,8 @@ struct battery_chg_dev {
  	bool				ship_mode_immediate;
  	bool				debug_battery_detected;
  	bool				wls_fw_update_reqd;
@@ -496,7 +474,7 @@ index cec99d873c0fbd67455de1cb9baac6807317212d..1b989716c20c717866d8e212c396a87a
  	bool				debug_work_en;
  	u32				wls_fw_version;
  	u16				wls_fw_crc;
-@@ -620,7 +631,9 @@ struct battery_chg_dev {
+@@ -622,7 +631,9 @@ struct battery_chg_dev {
  	u32				restrict_fcc_ua;
  	u32				last_fcc_ua;
  	u32				usb_icl_ua;
@@ -507,7 +485,7 @@ index cec99d873c0fbd67455de1cb9baac6807317212d..1b989716c20c717866d8e212c396a87a
  	u32				boost_mode;
  	u32				thermal_fcc_step;
  	bool				restrict_chg_en;
-@@ -636,6 +649,8 @@ struct battery_chg_dev {
+@@ -638,6 +649,8 @@ struct battery_chg_dev {
  	struct delayed_work		panel_sec_notify_register_work;
  	/* To track the driver initialization status */
  	bool				initialized;
@@ -517,10 +495,28 @@ index cec99d873c0fbd67455de1cb9baac6807317212d..1b989716c20c717866d8e212c396a87a
  	bool				error_prop;
  	const struct battery_chg_match_data	*match_data;
 diff --git a/drivers/power/supply/qti_battery_charger_xiaomi.c b/drivers/power/supply/qti_battery_charger_xiaomi.c
-index e6d0438feaae259237685cb45805f010190f6033..978e6c7fea48ac35b8be87795d888cc6981fceca 100644
+index 9b8e5fde78077920302e8f759665bbc6ba21905b..978e6c7fea48ac35b8be87795d888cc6981fceca 100644
 --- a/drivers/power/supply/qti_battery_charger_xiaomi.c
 +++ b/drivers/power/supply/qti_battery_charger_xiaomi.c
-@@ -831,16 +831,23 @@ static ssize_t pen_mac_show(const struct class *c,
+@@ -286,6 +286,8 @@ static ssize_t quick_charge_type_show(const struct class *c,
+ 		verify_digiest = pst->prop[XM_PROP_PD_VERIFED];
+ 
+ 		rc = read_property_id(bcdev, pst, XM_PROP_POWER_MAX);
++		if (rc < 0)
++			return rc;
+ 		power_max = pst->prop[XM_PROP_POWER_MAX];
+ 
+ 		if (real_charger_type == POWER_SUPPLY_USB_TYPE_PD_PPS && verify_digiest ==1) {
+@@ -315,6 +317,8 @@ static ssize_t quick_charge_type_show(const struct class *c,
+ 	if(wls_present) {
+ 		pst = &bcdev->psy_list[PSY_TYPE_XM];
+ 		rc = read_property_id(bcdev, pst, XM_PROP_POWER_MAX);
++		if (rc < 0)
++			return rc;
+ 		power_max = pst->prop[XM_PROP_POWER_MAX];
+ 
+ 		if(power_max >= 30)
+@@ -827,16 +831,23 @@ static ssize_t pen_mac_show(const struct class *c,
  						battery_class);
  	struct psy_state *pst = &bcdev->psy_list[PSY_TYPE_XM];
  	int rc;
@@ -548,7 +544,7 @@ index e6d0438feaae259237685cb45805f010190f6033..978e6c7fea48ac35b8be87795d888cc6
  }
  static CLASS_ATTR_RO(pen_mac);
  
-@@ -1041,25 +1048,49 @@ static ssize_t wlscharge_control_limit_show(const struct class *c,
+@@ -1037,25 +1048,49 @@ static ssize_t wlscharge_control_limit_show(const struct class *c,
  }
  static CLASS_ATTR_RW(wlscharge_control_limit);
  
@@ -612,7 +608,7 @@ index e6d0438feaae259237685cb45805f010190f6033..978e6c7fea48ac35b8be87795d888cc6
  }
  
  static ssize_t reverse_chg_mode_show(const struct class *c,
-@@ -1068,30 +1099,32 @@ static ssize_t reverse_chg_mode_show(const struct class *c,
+@@ -1064,30 +1099,32 @@ static ssize_t reverse_chg_mode_show(const struct class *c,
  	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
  						battery_class);
  	struct psy_state *pst = &bcdev->psy_list[PSY_TYPE_XM];
@@ -662,7 +658,7 @@ index e6d0438feaae259237685cb45805f010190f6033..978e6c7fea48ac35b8be87795d888cc6
  
  static ssize_t reverse_chg_state_show(const struct class *c,
  					const struct class_attribute *attr, char *buf)
-@@ -1108,7 +1141,42 @@ static ssize_t reverse_chg_state_show(const struct class *c,
+@@ -1104,7 +1141,42 @@ static ssize_t reverse_chg_state_show(const struct class *c,
  	return scnprintf(buf, PAGE_SIZE, "%u", pst->prop[XM_PROP_REVERSE_CHG_STATE]);
  }
  static CLASS_ATTR_RO(reverse_chg_state);
@@ -706,6 +702,33 @@ index e6d0438feaae259237685cb45805f010190f6033..978e6c7fea48ac35b8be87795d888cc6
  
  static ssize_t rx_vout_show(const struct class *c,
  					const struct class_attribute *attr, char *buf)
+@@ -2027,7 +2099,6 @@ static ssize_t night_charging_show(const struct class *c,
+ }
+ static CLASS_ATTR_RW(night_charging);
+ 
+-#ifndef CONFIG_MI_CHARGER_M81
+ static ssize_t blank_status_store(const struct class *c, const struct class_attribute *attr,
+ 				  const char *buf, size_t count)
+ {
+@@ -2089,7 +2160,6 @@ static ssize_t screen_cctog_show(const struct class *c, const struct class_attri
+ 			 pst->prop[XM_PROP_SCREEN_CCTOG]);
+ }
+ static CLASS_ATTR_RW(screen_cctog);
+-#endif /* !CONFIG_MI_CHARGER_M81 */
+ 
+ static ssize_t fake_temp_store(const struct class *c,
+ 					const struct class_attribute *attr,
+@@ -4996,10 +5066,8 @@ static struct attribute *xiaomi_battery_class_attrs[] = {
+ 	&class_attr_input_suspend.attr,
+ 	&class_attr_fastchg_mode.attr,
+ 	&class_attr_night_charging.attr,
+-#ifndef CONFIG_MI_CHARGER_M81
+ 	&class_attr_blank_status.attr,
+ 	&class_attr_screen_cctog.attr,
+-#endif /* !CONFIG_MI_CHARGER_M81 */
+ 	&class_attr_shutdown_delay.attr,
+ 	&class_attr_soc_decimal.attr,
+ 	&class_attr_soc_decimal_rate.attr,
 @@ -5085,19 +5153,11 @@ static struct attribute *xiaomi_battery_class_attrs[] = {
  
  #if defined(CONFIG_MI_WIRELESS)
@@ -752,7 +775,7 @@ index e6d0438feaae259237685cb45805f010190f6033..978e6c7fea48ac35b8be87795d888cc6
  #define CHARGING_PERIOD_S		30
  void xm_charger_debug_info_print_work(struct work_struct *work)
  {
-@@ -5327,114 +5368,99 @@ void xm_charger_debug_info_print_work(struct work_struct *work)
+@@ -5327,112 +5368,99 @@ void xm_charger_debug_info_print_work(struct work_struct *work)
  
  }
  
@@ -770,7 +793,7 @@ index e6d0438feaae259237685cb45805f010190f6033..978e6c7fea48ac35b8be87795d888cc6
 -	char *prop_buf = NULL;
 -	char uevent_string[MAX_UEVENT_LENGTH+1];
 -#if defined(CONFIG_MI_WIRELESS)
--#if defined(CONFIG_MI_PEN_WIRELESS) && !defined(CONFIG_WIRELESS_REVERSE_CLOSE)
+-#if defined(CONFIG_MI_PEN_WIRELESS)
 -	int val;
 -#endif
 +	if (pen_hall3_show(class, NULL, buf) > 0)
@@ -841,20 +864,8 @@ index e6d0438feaae259237685cb45805f010190f6033..978e6c7fea48ac35b8be87795d888cc6
 -	pen_mac_show( &(bcdev->battery_class), NULL, prop_buf);
 -	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_PEN_MAC=%s", prop_buf);
 -	add_uevent_var(env, uevent_string);
-+	if (tx_mac_show(&bcdev->battery_class, NULL, prop_buf) > 0)
-+		add_uevent_var(env, "POWER_SUPPLY_TX_MAC=%s", prop_buf);
-+	if (rx_cep_show(&bcdev->battery_class, NULL, prop_buf) > 0)
-+		add_uevent_var(env, "POWER_SUPPLY_RX_CEP=%s", prop_buf);
-+	if (rx_cr_show(&bcdev->battery_class, NULL, prop_buf) > 0)
-+		add_uevent_var(env, "POWER_SUPPLY_RX_CR=%s", prop_buf);
-+	if (wls_fw_state_show(&bcdev->battery_class, NULL, prop_buf) > 0)
-+		add_uevent_var(env, "POWER_SUPPLY_WLS_FW_STATE=%s", prop_buf);
-+	if (wls_car_adapter_show(&bcdev->battery_class, NULL, prop_buf) > 0)
-+		add_uevent_var(env, "POWER_SUPPLY_WLS_CAR_ADAPTER=%s", prop_buf);
-+	if (tx_adapter_show(&bcdev->battery_class, NULL, prop_buf) > 0)
-+		add_uevent_var(env, "POWER_SUPPLY_TX_ADAPTER=%s", prop_buf);
- #endif
- 
+-#endif
+-
 -	reverse_chg_mode_show( &(bcdev->battery_class), NULL, prop_buf);
 -	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_REVERSE_CHG_MODE=%s", prop_buf);
 -	add_uevent_var(env, uevent_string);
@@ -885,8 +896,20 @@ index e6d0438feaae259237685cb45805f010190f6033..978e6c7fea48ac35b8be87795d888cc6
 -	tx_adapter_show( &(bcdev->battery_class), NULL, prop_buf);
 -	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_TX_ADAPTER=%s", prop_buf);
 -	add_uevent_var(env, uevent_string);
--#endif
--
++	if (tx_mac_show(&bcdev->battery_class, NULL, prop_buf) > 0)
++		add_uevent_var(env, "POWER_SUPPLY_TX_MAC=%s", prop_buf);
++	if (rx_cep_show(&bcdev->battery_class, NULL, prop_buf) > 0)
++		add_uevent_var(env, "POWER_SUPPLY_RX_CEP=%s", prop_buf);
++	if (rx_cr_show(&bcdev->battery_class, NULL, prop_buf) > 0)
++		add_uevent_var(env, "POWER_SUPPLY_RX_CR=%s", prop_buf);
++	if (wls_fw_state_show(&bcdev->battery_class, NULL, prop_buf) > 0)
++		add_uevent_var(env, "POWER_SUPPLY_WLS_FW_STATE=%s", prop_buf);
++	if (wls_car_adapter_show(&bcdev->battery_class, NULL, prop_buf) > 0)
++		add_uevent_var(env, "POWER_SUPPLY_WLS_CAR_ADAPTER=%s", prop_buf);
++	if (tx_adapter_show(&bcdev->battery_class, NULL, prop_buf) > 0)
++		add_uevent_var(env, "POWER_SUPPLY_TX_ADAPTER=%s", prop_buf);
+ #endif
+ 
 -	soc_decimal_show( &(bcdev->battery_class), NULL, prop_buf);
 -	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_SOC_DECIMAL=%s", prop_buf);
 -	add_uevent_var(env, uevent_string);
@@ -916,11 +939,9 @@ index e6d0438feaae259237685cb45805f010190f6033..978e6c7fea48ac35b8be87795d888cc6
 +	kfree(env);
 +}
  
--	if (quick_charge_type_show(&bcdev->battery_class, NULL, prop_buf) > 0) {
--		snprintf(uevent_string, MAX_UEVENT_LENGTH,
--			 "POWER_SUPPLY_QUICK_CHARGE_TYPE=%s", prop_buf);
--		add_uevent_var(env, uevent_string);
--	}
+-	quick_charge_type_show( &(bcdev->battery_class), NULL, prop_buf);
+-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_QUICK_CHARGE_TYPE=%s", prop_buf);
+-	add_uevent_var(env, uevent_string);
 +void generate_xm_charge_uvent(struct work_struct *work)
 +{
 +	struct battery_chg_dev *bcdev = container_of(work, struct battery_chg_dev, xm_prop_change_work.work);

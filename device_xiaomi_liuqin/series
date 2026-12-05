@@ -3,8 +3,3 @@
 0003-liuqin-Use-the-common-CamX-provider-and-format-utili.patch
 0004-liuqin-Enable-the-PAL-Cirrus-factory-calibration-pat.patch
 0005-liuqin-Keep-stock-display-configuration-paths.patch
-0006-liuqin-Use-the-calibrated-ambient-brightness-curve.patch
-0007-liuqin-Expose-only-the-tablet-pickup-wake-gesture.patch
-0008-liuqin-Keep-the-active-display-rate-during-SDM-idle-.patch
-0009-liuqin-Illustrate-wake-gestures-and-configure-stylus.patch
-0010-liuqin-Restore-charger-driven-pen-pairing.patch

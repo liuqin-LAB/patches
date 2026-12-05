@@ -1,7 +1,7 @@
-From df457286eb66cfb8ddfe5826e9705627d5649326 Mon Sep 17 00:00:00 2001
+From 03eb4e75b52e72fd3fe1167ae607340b6aaf295d Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:56:23 +0800
-Subject: [PATCH 5/6] display: Add support for Xiaomi Pad 6 Pro (liuqin|M81)
+Subject: [PATCH 5/7] display: Add support for Xiaomi Pad 6 Pro (liuqin|M81)
 
 Describe both dual-DSI panels, the nt37705 PPS profile, seven sets of
 porches and pen commands, the 60 Hz clear and black-frame packets.
@@ -13,8 +13,8 @@ with python3 tools/generate-liuqin-backlight.py.
 
 Keep iovdd and both bias rails on for in-cell touch wake gestures.
 
-Source-commit: 105c4b8fa25cb6b8769c1c2c2d65f672f0401b02
-Source-commit: 6b12ae9a46084af925c03a19a7292f0ae6cf71cd
+Source-commit: 830c957f6a49e8b8084d653932494e47e808f097
+Source-commit: 52adc8c67e37c6aee6af4834311abf7609c09697
 Signed-off-by: ltdq <cyzi7777@163.com>
 ---
  ...el-m81-36-02-0a-dualdsi-dsc-lcd-video.dtsi | 121 ++++++++

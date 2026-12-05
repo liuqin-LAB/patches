@@ -4,4 +4,4 @@
 0004-camera-Add-support-for-Xiaomi-Pad-6-Pro-liuqin-M81.patch
 0005-display-Add-support-for-Xiaomi-Pad-6-Pro-liuqin-M81.patch
 0006-ARM-dts-msm-Build-and-validate-the-liuqin-Cape-overl.patch
-0007-ARM-dts-msm-Describe-the-liuqin-pen-charger-and-Powe.patch
+0007-ARM-dts-msm-Adapt-charger-capabilities-to-the-6.6-bi.patch

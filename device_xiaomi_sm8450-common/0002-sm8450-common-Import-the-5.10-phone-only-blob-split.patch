@@ -1,13 +1,11 @@
-From 0f8ec3836040961ef3d7c6c548564d2084b86118 Mon Sep 17 00:00:00 2001
+From e7cc143d30e3a1e587280a53fd5a1ca0f71b472d Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:35:35 +0800
-Subject: [PATCH 2/4] sm8450-common: Split phone-only blobs for tablets
+Subject: [PATCH 2/4] sm8450-common: Import the 5.10 phone-only blob split
 
-Guard cellular services, GNSS and phone-only modules when TARGET_IS_TABLET is set. Keep the 6.6 graphics, CNE, diagnostic, DSP and transport dependency closure in the common list.
+Adapt the phone-only blob list and extractor guard from the 5.10 tree to the 6.6 Parrot userspace. Keep its graphics, CNE, diagnostic, DSP and transport dependencies in the common list, including the shared Wi-Fi LOWI runtime.
 
-Keep LOWI available to the qcwcn Wi-Fi HAL, which loads liblowi_wifihal.so at runtime for ranging.
-
-Source-commit: 4a18167eb0386bc26882e6d82834e67c275bb291
+Source-commit: f1aa277d672a996b7e8f7fbd7414b4f84a521c37
 ---
  extract-files.py            |   4 +
  proprietary-files-phone.txt | 306 +++++++++++++++++++++++++++++++++++

@@ -1,11 +1,12 @@
-From 4cedb7888363ffa664bdd1a706ef8ef7932901eb Mon Sep 17 00:00:00 2001
+From 46746e76c2877748f43ad18fc04f75432da8f632 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:36:40 +0800
-Subject: [PATCH 1/4] sm8450-common: Declare the remote provisioning component
+Subject: [PATCH 1/4] sm8450-common: Import the 5.10 remote provisioning
+ declaration
 
-Add the manifest entry once during extraction, preserving the existing KeyMint binary dependency fixups.
+Apply the idempotent KeyMint manifest fixup from the tablet-compatible 5.10 tree to the Parrot extraction rules.
 
-Source-commit: ce20ee92c0edd82d822ce70afa7f6aa6979ae1c5
+Source-commit: a1d96bac7c383e7b8b0e69aac2c39880c797a026
 ---
  extract-files.py | 10 ++++++++++
  1 file changed, 10 insertions(+)

@@ -1,7 +1,7 @@
-From 6e30575d94a9dc1c5e3dfbb733157b307aca4fcb Mon Sep 17 00:00:00 2001
+From dab6e389aa821aba9744fc72c2790b25925a4be8 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 18:35:00 +0800
-Subject: [PATCH 1/6] ARM: dts: msm: Restore CapeP and Cape-v2 base DTBs
+Subject: [PATCH 1/7] ARM: dts: msm: Restore CapeP and Cape-v2 base DTBs
 
 The Cape overlays match SoC IDs 530, 531 and 540, but the Waipio
 build only produces the base for 530. Add bases for CapeP and Cape LTE

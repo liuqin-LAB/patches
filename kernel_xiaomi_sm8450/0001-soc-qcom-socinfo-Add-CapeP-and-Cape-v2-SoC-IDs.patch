@@ -1,7 +1,7 @@
-From cc50281a9b8bdd6c949570eca503175abe54e398 Mon Sep 17 00:00:00 2001
+From be811b74246860359a73518afbc1836d9e370997 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 18:09:27 +0800
-Subject: [PATCH 01/13] soc: qcom: socinfo: Add CapeP and Cape-v2 SoC IDs
+Subject: [PATCH 01/12] soc: qcom: socinfo: Add CapeP and Cape-v2 SoC IDs
 
 Recognize SM8475 family IDs 531 and 540 so socinfo can report their
 machine names and generate the correct SKU prefix. Use the mainline ID

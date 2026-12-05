@@ -1,22 +1,21 @@
-From 22366636181b17c3ec921a8403d0e30fa4fc3e45 Mon Sep 17 00:00:00 2001
+From 50e46171e65a903675b3adcfa41d3de607d2c785 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
-Date: Thu, 3 Dec 2026 20:11:07 +0800
-Subject: [PATCH 7/7] ARM: dts: msm: Describe the liuqin pen charger and
- PowerShare coils
+Date: Sat, 5 Dec 2026 17:36:50 +0800
+Subject: [PATCH 7/7] ARM: dts: msm: Adapt charger capabilities to the 6.6
+ binding
 
-Declare the side-mounted pen charger on liuqin. Mark the independent
-reverse wireless charging coils on cupid, mayfly, thor, unicorn and zeus.
-Check the resulting capabilities on each merged board DTB.
+Carry the board capability flags from the 5.10 charger description and validate them in the merged 6.6 trees.
+
+Source-commit: a1e7b1f7e4e09491d633f813ff5977bfe9656892
 ---
  bindings/power/supply/qcom,battery-charger.yaml | 12 +++++++++++-
  qcom/cupid-sm8450.dtsi                          |  1 +
- qcom/liuqin-sm8475.dtsi                         |  1 +
  qcom/mayfly-sm8475.dtsi                         |  1 +
  qcom/thor-sm8475.dtsi                           |  1 +
  qcom/unicorn-sm8475.dtsi                        |  1 +
  qcom/zeus-sm8450.dtsi                           |  1 +
  tools/validate-waipio.py                        | 12 ++++++++++--
- 8 files changed, 27 insertions(+), 3 deletions(-)
+ 7 files changed, 26 insertions(+), 3 deletions(-)
 
 diff --git a/bindings/power/supply/qcom,battery-charger.yaml b/bindings/power/supply/qcom,battery-charger.yaml
 index b553855ed0cb395ddbddcf28a653d2a25847c889..33163a735e6f1063c68634897c40d33e620c7ee6 100644
@@ -50,18 +49,6 @@ index d6a158f00348f9ee9fe3c8a4b23fd012ef2a3539..f0e7b10a71a5754bdb25ce2f479b49ed
  
  &battery_charger {
 +	xiaomi,wireless-reverse-charging;
- 	qcom,shutdown-voltage = <3350>;
- };
- 
-diff --git a/qcom/liuqin-sm8475.dtsi b/qcom/liuqin-sm8475.dtsi
-index f72245c3d1f41f3e7d3adde81f73ac2112f86e8d..aa8b1afc80843ea45f414ea7d2eacaa14b02f3d2 100644
---- a/qcom/liuqin-sm8475.dtsi
-+++ b/qcom/liuqin-sm8475.dtsi
-@@ -2942,6 +2942,7 @@
- };
- 
- &battery_charger {
-+	xiaomi,side-pen-charging;
  	qcom,shutdown-voltage = <3350>;
  };
  

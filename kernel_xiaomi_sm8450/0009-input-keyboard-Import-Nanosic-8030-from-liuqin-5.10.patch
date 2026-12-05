@@ -1,22 +1,14 @@
-From 247396358ce15ab6c57aad7db26232e1f0794dff Mon Sep 17 00:00:00 2001
+From 29cad3b6b24168baa8cbdffd24eb256a817245c8 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:34:20 +0800
-Subject: [PATCH 10/13] input: keyboard: Import Nanosic 8030 from liuqin 5.10
+Subject: [PATCH 09/12] input: keyboard: Import Nanosic 8030 from liuqin 5.10
 
-Add the Nanosic I2C driver for liuqin's magnetic keyboard, exposing HID
-reports and the /dev/nanodev0 command transport.
+Import the corrected 5.10 Nanosic driver, including GPIO-based active-high IRQ configuration, HID and panel dependencies, and notifier registration error handling.
 
-Use panel notifications for screen-state changes. Wake blocked readers
-and drain pending work before releasing the hardware on removal.
-
-Change-Id: I8b77d29bc472332f4075b6bb870b55019dd10f36
-Signed-off-by: ltdq <cyzi7777@163.com>
-Assisted-by: LLM
-
-Source-commit: aa14a563b41d8ddc0abf535ed8ed3cbf96dedf7e
+Source-commit: 0ba44647190094141940261a3d4ad82a78d8f0e1
 ---
  drivers/input/keyboard/Makefile               |   2 +
- drivers/input/keyboard/nanosic_driver/Kconfig |  11 +
+ drivers/input/keyboard/nanosic_driver/Kconfig |  12 +
  .../input/keyboard/nanosic_driver/Makefile    |   9 +
  .../keyboard/nanosic_driver/nano_cache.c      | 253 +++++
  .../keyboard/nanosic_driver/nano_chardev.c    | 752 +++++++++++++++
@@ -30,7 +22,7 @@ Source-commit: aa14a563b41d8ddc0abf535ed8ed3cbf96dedf7e
  .../keyboard/nanosic_driver/nano_sysfs.c      | 435 +++++++++
  .../keyboard/nanosic_driver/nano_timer.c      |  83 ++
  .../keyboard/nanosic_driver/nano_workqueue.c  | 207 ++++
- 15 files changed, 5262 insertions(+)
+ 15 files changed, 5263 insertions(+)
  create mode 100644 drivers/input/keyboard/nanosic_driver/Kconfig
  create mode 100644 drivers/input/keyboard/nanosic_driver/Makefile
  create mode 100644 drivers/input/keyboard/nanosic_driver/nano_cache.c
@@ -58,14 +50,15 @@ index aecef00c5d09d3406023277ffed3c9883fbe6897..873b3c54d4b8a8dbcceace41b61e4e16
 +obj-$(CONFIG_KEYBOARD_NANO_8030) += nanosic_driver/
 diff --git a/drivers/input/keyboard/nanosic_driver/Kconfig b/drivers/input/keyboard/nanosic_driver/Kconfig
 new file mode 100644
-index 0000000000000000000000000000000000000000..e4fc1aa686793c9fc4e90df3998defdcd4a03d0e
+index 0000000000000000000000000000000000000000..3f80f05a4decc7fd56b90c31acd99cff064d8a74
 --- /dev/null
 +++ b/drivers/input/keyboard/nanosic_driver/Kconfig
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,12 @@
 +# SPDX-License-Identifier: GPL-2.0
 +config KEYBOARD_NANO_8030
 +	tristate "Nanosic 8030 Keyboard"
-+	depends on I2C
++	depends on I2C && OF && GPIOLIB && HID
++	depends on DRM && QCOM_PANEL_EVENT_NOTIFIER
 +	help
 +	  Say Y here if you have Nanosic 8030 I2C Keyboard.
 +
@@ -1107,7 +1100,7 @@ index 0000000000000000000000000000000000000000..21394fe88ebd761a9d7cd7c19a7a253c
 +//EXPORT_SYMBOL_GPL(Nanosic_chardev_exit);
 diff --git a/drivers/input/keyboard/nanosic_driver/nano_driver.c b/drivers/input/keyboard/nanosic_driver/nano_driver.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..5795afe43d8ab95e7dcaf01089cf933a23d35448
+index 0000000000000000000000000000000000000000..9462b59d2f56f0ac4b3fa91395aa146f25821410
 --- /dev/null
 +++ b/drivers/input/keyboard/nanosic_driver/nano_driver.c
 @@ -0,0 +1,632 @@
@@ -1225,7 +1218,7 @@ index 0000000000000000000000000000000000000000..5795afe43d8ab95e7dcaf01089cf933a
 +    int ret=0;
 +    struct device_node* of_node;
 +    int irq_pin=-1;
-+    u32 irq_flags = IRQF_TRIGGER_FALLING | IRQF_ONESHOT;
++    u32 irq_flags = IRQF_TRIGGER_RISING | IRQF_ONESHOT;
 +    int reset_pin=-1;
 +    int status_pin=-1;
 +    int vdd_pin=-1;
@@ -1255,8 +1248,7 @@ index 0000000000000000000000000000000000000000..5795afe43d8ab95e7dcaf01089cf933a
 +        return -ENODEV;
 +    }
 +
-+    irq_pin = of_get_named_gpio_flags(of_node, "irq_pin", 0,
-+                                      (enum of_gpio_flags *)&irq_flags);
++    irq_pin = of_get_named_gpio(of_node, "irq_pin", 0);
 +    dbgprint(ALERT_LEVEL,"irq_pin=%d,irq_flags=%d\n", irq_pin,irq_flags);
 +    reset_pin = of_get_named_gpio_flags(of_node, "reset_pin", 0, NULL);
 +    dbgprint(ALERT_LEVEL,"reset_pin=%d\n", reset_pin);
@@ -1447,10 +1439,11 @@ index 0000000000000000000000000000000000000000..5795afe43d8ab95e7dcaf01089cf933a
 +                                                               active_panel,
 +                                                               keyboard_drm_notifier_callback,
 +                                                               (void *)mdata);
-+        if (!mdata->notifier_cookie) {
-+            dbgprint(ALERT_LEVEL,"xiaomi_keyboard_init:register drm_notifier failed. cookie=%s\n",
-+                     (char *)mdata->notifier_cookie);
-+            ret = -ENODEV;
++        if (IS_ERR(mdata->notifier_cookie)) {
++            dbgprint(ALERT_LEVEL,"xiaomi_keyboard_init:register drm_notifier failed: %ld\n",
++                     PTR_ERR(mdata->notifier_cookie));
++            ret = PTR_ERR(mdata->notifier_cookie);
++            mdata->notifier_cookie = NULL;
 +            goto err_destroy_workqueue;
 +        }
 +    }

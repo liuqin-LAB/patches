@@ -1,7 +1,7 @@
-From ecbfc6f89bf35241ca9daf58596f0fb45532aa24 Mon Sep 17 00:00:00 2001
+From 521a4a54fdce09297365e7673a6f63b0b2f9baa0 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 22:42:15 +0800
-Subject: [PATCH 5/8] liuqin: Keep stock display configuration paths
+Subject: [PATCH 5/5] liuqin: Keep stock display configuration paths
 
 Extract the Tianma and CSOT display configurations to product using their stock physical display IDs so Android can load the matching brightness and HBM data.
 ---

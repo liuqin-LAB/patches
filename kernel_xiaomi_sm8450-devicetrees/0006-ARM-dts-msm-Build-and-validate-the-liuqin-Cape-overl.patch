@@ -1,7 +1,7 @@
-From 40fb12bd74874266fbb0f42ca0d6f2a0b8adaccd Mon Sep 17 00:00:00 2001
+From c2372c378273f263a8303a6afbdc76d2ab06d85f Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 01:03:05 +0800
-Subject: [PATCH 6/6] ARM: dts: msm: Build and validate the liuqin Cape overlay
+Subject: [PATCH 6/7] ARM: dts: msm: Build and validate the liuqin Cape overlay
 
 Register liuqin in the Cape make targets, Kleaf platform map and Waipio validator. Check the tablet selection metadata, modem disablement, ADC7 encoding, FPC1552 compatible, two panels, seven porch pairs and standard backlight supplies in the compiled trees.
 
@@ -12,7 +12,7 @@ Validate the final I2C aliases used by the four speaker component names: Cape in
 
 Validate the three gesture supplies on both M81 panels.
 
-Source-commit: 19acccd2a3c6a1cd7fb4e4c7712ea3fd7812df90
+Source-commit: c53f501d6ffbded483b9830ce70a094ef4a1837d
 Signed-off-by: ltdq <cyzi7777@163.com>
 ---
  qcom/Makefile            |   1 +

@@ -1,26 +1,26 @@
-From ac881453ad67de8f8a28a8257787690b5e599e72 Mon Sep 17 00:00:00 2001
+From fd18661c24cddd7b80c01be1af6e51c8103b43cc Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:55:36 +0800
-Subject: [PATCH 9/9] input: touchscreen: nt36532: Adapt to 6.6 and DDK
+Subject: [PATCH 5/5] input: touchscreen: nt36532: Adapt to 6.6 and DDK
 
-Use the current SPI remove and GPIO/pinctrl APIs and the kernel-exported Xiaomi touch header. Keep gesture power requests tied to the actual panel through dsi_panel_set_touch_gesture().
+Use the current SPI remove and GPIO/pinctrl APIs and the kernel-exported Xiaomi touch header.
 
 Register nt36532_touch separately from nt36xxx-i2c for Waipio. Export its headers and carry the display DDK module as a real external dependency for headers and symbols, preserving the existing touch targets.
 
-Source-commit: fa369d8353102e9c875c1c174b67cdf9dad1e812
+Source-commit: d1dc82fae96d0a7ed568aa66a218b498c6f32069
 
 Source-commit: 43698587d69b5f5f89656420ad02c12405fe82ab
 
 Assisted-by: LLM
 ---
- qcom/opensource/touch-drivers/BUILD.bazel        |  7 ++++++-
- qcom/opensource/touch-drivers/nt36532/Makefile   |  2 +-
- qcom/opensource/touch-drivers/nt36532/nt36xxx.c  | 16 ++++++++--------
- qcom/opensource/touch-drivers/nt36532/nt36xxx.h  |  4 +---
- qcom/opensource/touch-drivers/target.bzl         |  1 +
- qcom/opensource/touch-drivers/touch_modules.bzl  | 15 +++++++++++++++
- .../touch-drivers/touch_modules_build.bzl        |  9 +++++----
- 7 files changed, 37 insertions(+), 17 deletions(-)
+ qcom/opensource/touch-drivers/BUILD.bazel         |  7 ++++++-
+ qcom/opensource/touch-drivers/nt36532/Makefile    |  2 +-
+ qcom/opensource/touch-drivers/nt36532/nt36xxx.c   | 11 ++++++-----
+ qcom/opensource/touch-drivers/nt36532/nt36xxx.h   |  4 +---
+ qcom/opensource/touch-drivers/target.bzl          |  1 +
+ qcom/opensource/touch-drivers/touch_modules.bzl   | 15 +++++++++++++++
+ .../touch-drivers/touch_modules_build.bzl         |  9 +++++----
+ 7 files changed, 35 insertions(+), 14 deletions(-)
 
 diff --git a/qcom/opensource/touch-drivers/BUILD.bazel b/qcom/opensource/touch-drivers/BUILD.bazel
 index 946bc2fb8b55f5b0ab5699fdca39b7b9123289dd..8ee8555118f14b2cae888a806917022cf3935859 100644
@@ -48,22 +48,22 @@ index 946bc2fb8b55f5b0ab5699fdca39b7b9123289dd..8ee8555118f14b2cae888a806917022c
  
  load(":target.bzl", "define_touch_target")
 diff --git a/qcom/opensource/touch-drivers/nt36532/Makefile b/qcom/opensource/touch-drivers/nt36532/Makefile
-index 32665c8c3fe499213223996816320b82c6e5f3e4..fde90d170e49990312ef92e5b7bd0907a11ec21d 100644
+index acc9dfba1e1693840898806a7492e91bbe36c88f..fde90d170e49990312ef92e5b7bd0907a11ec21d 100644
 --- a/qcom/opensource/touch-drivers/nt36532/Makefile
 +++ b/qcom/opensource/touch-drivers/nt36532/Makefile
 @@ -1,6 +1,6 @@
  # SPDX-License-Identifier: GPL-2.0-only
  
--ccflags-y += -I$(srctree)/drivers/input/touchscreen
+-ccflags-y += -I$(srctree)/drivers/input/touchscreen -I$(src)/../../display-drivers/include
 +ccflags-y += -I$(srctree)/drivers/input/touchscreen/xiaomi
  
  obj-$(CONFIG_TOUCHSCREEN_NT36532_SPI) += nt36532_touch.o
  
 diff --git a/qcom/opensource/touch-drivers/nt36532/nt36xxx.c b/qcom/opensource/touch-drivers/nt36532/nt36xxx.c
-index 1b1cfff1c9fada12f598fe27ef080b3b0a730bd7..101125680bda30fa14d4885fd85d96c666d3bdea 100644
+index 02ded8e7e3d1b514b2ee8f8883f15384e3717b25..d950546418d01a8e563f25d48bba6698bb6620d2 100644
 --- a/qcom/opensource/touch-drivers/nt36532/nt36xxx.c
 +++ b/qcom/opensource/touch-drivers/nt36532/nt36xxx.c
-@@ -21,6 +21,7 @@
+@@ -22,6 +22,7 @@
  #include <linux/irq.h>
  #include <linux/gpio.h>
  #include <linux/proc_fs.h>
@@ -71,28 +71,7 @@ index 1b1cfff1c9fada12f598fe27ef080b3b0a730bd7..101125680bda30fa14d4885fd85d96c6
  #include <linux/input/mt.h>
  #include <linux/of_gpio.h>
  #include <linux/of_irq.h>
-@@ -29,6 +30,7 @@
- #include "nt36xxx.h"
- 
- #include <drm/drm_panel.h>
-+#include <linux/dsi_panel_touch.h>
- #include <linux/soc/qcom/panel_event_notifier.h>
- 
- #if NVT_TOUCH_ESD_PROTECT
-@@ -82,11 +84,9 @@ static void release_touch_event(void);
- static void release_pen_event(void);
- static void nvt_all_para_recovery(void);
- 
--extern void dsi_panel_doubleclick_enable(bool on);
--
- static void nvt_panel_doubleclick_enable(struct nvt_ts_data *nvt, bool on)
- {
--	dsi_panel_doubleclick_enable(on);
-+	dsi_panel_set_touch_gesture(active_panel, on);
- }
- 
- static void nvt_wait_for_transition(struct nvt_ts_data *nvt)
-@@ -1410,10 +1410,10 @@ static int32_t nvt_parse_dt(struct device *dev)
+@@ -1420,10 +1421,10 @@ static int32_t nvt_parse_dt(struct device *dev)
  	int32_t ret = 0;
  
  #if NVT_TOUCH_SUPPORT_HW_RST
@@ -105,7 +84,7 @@ index 1b1cfff1c9fada12f598fe27ef080b3b0a730bd7..101125680bda30fa14d4885fd85d96c6
  	NVT_LOG("novatek,irq-gpio=%d\n", ts->irq_gpio);
  
  	ts->pen_support = of_property_read_bool(np, "novatek,pen-support");
-@@ -3332,11 +3332,11 @@ Description:
+@@ -3342,11 +3343,11 @@ Description:
  return:
  	Executive outcomes. 0---succeed.
  *******************************************************/
@@ -119,7 +98,7 @@ index 1b1cfff1c9fada12f598fe27ef080b3b0a730bd7..101125680bda30fa14d4885fd85d96c6
  
  	WRITE_ONCE(ts->teardown_in_progress, true);
  	bTouchIsAwake = 0;
-@@ -3394,7 +3394,7 @@ static int32_t nvt_ts_remove(struct spi_device *client)
+@@ -3404,7 +3405,7 @@ static int32_t nvt_ts_remove(struct spi_device *client)
  	kfree(ts);
  	ts = NULL;
  

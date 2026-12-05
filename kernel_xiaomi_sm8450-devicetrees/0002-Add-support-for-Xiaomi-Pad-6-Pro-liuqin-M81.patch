@@ -1,18 +1,18 @@
-From 29c6ff47f255aebc9c95fff490ec72e55fe8151d Mon Sep 17 00:00:00 2001
+From 82ab651317c2dae8d6eba2c6f040e60f54f6a51c Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:33:33 +0800
-Subject: [PATCH 2/6] Add support for Xiaomi Pad 6 Pro (liuqin|M81)
+Subject: [PATCH 2/7] Add support for Xiaomi Pad 6 Pro (liuqin|M81)
 
-Import the Wi-Fi-only SM8475 board and pinctrl definitions. Keep the modem override under qcom so Kleaf includes it, use the 6.6 ADC7 SID encoding, and distinguish FPC1552 from the phone FPC1540 driver.
+Import the Wi-Fi-only SM8475 board, charger capability and pinctrl definitions. Keep the modem override under qcom so Kleaf includes it, use the 6.6 ADC7 SID encoding, and distinguish FPC1552 from the phone FPC1540 driver.
 
-Source-commit: 25bd9b461a24d3f5f6e8adee168c68ca27015dad
-Source-commit: 19acccd2a3c6a1cd7fb4e4c7712ea3fd7812df90
+Source-commit: a1e7b1f7e4e09491d633f813ff5977bfe9656892
+Source-commit: c53f501d6ffbded483b9830ce70a094ef4a1837d
 Signed-off-by: ltdq <cyzi7777@163.com>
 ---
  qcom/liuqin-pinctrl.dtsi              |  146 ++
  qcom/liuqin-sm8475-pm8008-overlay.dts |   26 +
- qcom/liuqin-sm8475.dtsi               | 3473 +++++++++++++++++++++++++
- 3 files changed, 3645 insertions(+)
+ qcom/liuqin-sm8475.dtsi               | 3474 +++++++++++++++++++++++++
+ 3 files changed, 3646 insertions(+)
  create mode 100644 qcom/liuqin-pinctrl.dtsi
  create mode 100644 qcom/liuqin-sm8475-pm8008-overlay.dts
  create mode 100644 qcom/liuqin-sm8475.dtsi
@@ -203,10 +203,10 @@ index 0000000000000000000000000000000000000000..ceb76a13156e4b79d812c58cf6e0666a
 +};
 diff --git a/qcom/liuqin-sm8475.dtsi b/qcom/liuqin-sm8475.dtsi
 new file mode 100644
-index 0000000000000000000000000000000000000000..f72245c3d1f41f3e7d3adde81f73ac2112f86e8d
+index 0000000000000000000000000000000000000000..aa8b1afc80843ea45f414ea7d2eacaa14b02f3d2
 --- /dev/null
 +++ b/qcom/liuqin-sm8475.dtsi
-@@ -0,0 +1,3473 @@
+@@ -0,0 +1,3474 @@
 +#include "liuqin-pinctrl.dtsi"
 +#include "xiaomi-sm8475-common.dtsi"
 +#include <dt-bindings/phy/qcom,usb3-4nm-qmp-combo.h>
@@ -3151,6 +3151,7 @@ index 0000000000000000000000000000000000000000..f72245c3d1f41f3e7d3adde81f73ac21
 +};
 +
 +&battery_charger {
++	xiaomi,side-pen-charging;
 +	qcom,shutdown-voltage = <3350>;
 +};
 +

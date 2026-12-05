@@ -1,7 +1,7 @@
-From 711957d630fe3630071504f8517a9026e38decbd Mon Sep 17 00:00:00 2001
+From 5e6234ce17de7aecf6c9e61e29de1661e19caca8 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Thu, 19 Nov 2026 02:36:11 +0800
-Subject: [PATCH 02/13] usb: dwc3: msm: Clear VBUS valid when stopping the
+Subject: [PATCH 02/12] usb: dwc3: msm: Clear VBUS valid when stopping the
  gadget
 
 With the host cable attached, a recovery menu reboot on liuqin spends about 24 seconds in dwc3_msm_shutdown() flushing the OTG workqueue. The peripheral stop path waits for dwc->connected to clear and only forces a pull-down after 999 sleeps of 20 ms.

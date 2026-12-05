@@ -1,13 +1,13 @@
-From 10822d4656447949788c18a8d646ef7755513424 Mon Sep 17 00:00:00 2001
+From 70789f297be756f8635430fb484f3e429cfbd248 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:33:51 +0800
-Subject: [PATCH 7/9] ASoC: qcom: Add liuqin CS35L41 speaker routing
+Subject: [PATCH 3/5] ASoC: qcom: Add liuqin CS35L41 speaker routing
 
 Select the four CS35L41 codecs through the audio DDK target_product flag.
 The merged Cape device tree maps the amplifier controllers to I2C 15 and
 17; keep TL/TR/BR/BL prefixes and addresses aligned with that output.
 
-Ported-from: 32f18f3084347ba74edd0da4f9b40f0f4199a0f4
+Ported-from: 0d3cd4a55f03853a242b01c95dd566cac8a60c37
 Signed-off-by: ltdq <cyzi7777@163.com>
 Assisted-by: LLM
 ---

@@ -1,11 +1,11 @@
-From 53cf461fd36108b32c85574c637953dc92351873 Mon Sep 17 00:00:00 2001
+From 5529e2cf9cd0ed3eb61c2c37b6b75227a25a9782 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:36:40 +0800
-Subject: [PATCH 4/4] sm8450-common: Add tablet input support
+Subject: [PATCH 4/4] sm8450-common: Import the 5.10 tablet input configuration
 
-Keep module selection in the 6.6 kernel build. Grant the existing stylus and Nanosic userspace interfaces access and install FOD support only on phones.
+Carry the original tablet input permissions and phone-specific FOD configuration onto the 6.6 init and product files. Use the 6.6 module lists.
 
-Source-commit: e464c5578ec7c6a38ffef3d4f72a7e8a47279f9f
+Source-commit: 8f660ccd26a10ac6f6b960236251e97dafffddab
 ---
  common.mk                                   | 11 ++++++++---
  properties/vendor.prop                      |  4 ++--

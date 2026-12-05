@@ -1,7 +1,7 @@
-From 2e984d5dbf861280f217a277579b3463f0eaa312 Mon Sep 17 00:00:00 2001
+From 86d6530410c28997f9e2c6ffa67e0cd939067862 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:41:30 +0800
-Subject: [PATCH 1/8] liuqin: Use the kernel 6.6 platform namespace
+Subject: [PATCH 1/5] liuqin: Use the kernel 6.6 platform namespace
 
 Follow the common tree for the Kleaf kernel dependencies and keep TARGET_IS_TABLET set before inheriting the common product.
 ---
@@ -22,7 +22,7 @@ index b1642a0f11c2570fc7b9f72471e774c4aa08f91f..6abbaa18ee04b6e78dd5fff51dd5d2ff
      'vendor/qcom/opensource/commonsys-intf/display',
      'vendor/xiaomi/sm8450-common',
 
-base-commit: 98a14ec7bc8d09ad3da57aad5a55f81961738c3e
+base-commit: 1545d2a7495dd317870c666326430b92793e284e
 -- 
 2.56.1
 

@@ -1,11 +1,11 @@
-From 16ecd5c806bf6a5224ec8c8e256db149eb8c2876 Mon Sep 17 00:00:00 2001
+From 7bbf5a56565dbba74e552058d19d829dc0599dff Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:32:52 +0800
-Subject: [PATCH 03/13] soc: qcom: Synchronize panel notifier removal
+Subject: [PATCH 03/12] soc: qcom: Synchronize panel notifier removal
 
 Wait for in-flight callbacks before unregister returns so touch and keyboard clients can safely release their private data. Callbacks remain outside the entry mutex.
 
-Source-commit: 413b8f27d4dbe382e182569d7c4235ae6b4fbe5d
+Source-commit: 9cc251b63debb12d151b14bef654768ecd2d12ca
 
 Assisted-by: LLM
 ---

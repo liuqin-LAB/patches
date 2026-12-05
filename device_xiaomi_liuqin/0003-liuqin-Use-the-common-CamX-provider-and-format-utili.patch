@@ -1,7 +1,7 @@
-From 22ab61eccc122249e8390c0504fdc863b2058800 Mon Sep 17 00:00:00 2001
+From e02460d1447a5fa667ec19e3c0021a9979683f95 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:41:30 +0800
-Subject: [PATCH 3/8] liuqin: Use the common CamX provider and format utility
+Subject: [PATCH 3/5] liuqin: Use the common CamX provider and format utility
 
 Match the provider split used for diting. Keep the Xiaomi camera implementation, sensor modules, tuning and helper libraries. Link the common compatibility library for the legacy s_jpegMultOverride import, which is a four-byte object in the liuqin format utility.
 

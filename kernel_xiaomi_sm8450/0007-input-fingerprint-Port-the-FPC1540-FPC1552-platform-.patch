@@ -1,28 +1,16 @@
-From 615a5d551486f2c7ed99d715ca9e36b41b073fb6 Mon Sep 17 00:00:00 2001
+From 177c9512fc024826310ae53f822789f512d699f3 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 01:31:52 +0800
-Subject: [PATCH 08/13] input: fingerprint: Support FPC1552 in the FPC platform
- driver
+Subject: [PATCH 07/12] input: fingerprint: Port the FPC1540/FPC1552 platform
+ driver from 5.10
 
-The FPC1540 and FPC1552 drivers expose the same platform-resource sysfs
-interface and do not communicate with the sensor. Use OF match data to
-preserve each board's power_cfg mapping, optional voltage GPIO request,
-and panel-notifier registration timing in one implementation.
+Use the shared platform-resource driver and sensor profiles from liuqin 5.10. Keep the existing fpc1540 module.
 
-Keep the existing fpc1020 binding for phones and add fpc,fpc1552 for liuqin.
-Use device-private regulator and power selection state, propagate regulator
-lookup/reset errors, and release requested resources during removal. GPIO
-power configurations only pulse the reset line rather than dereferencing
-an unrelated regulator handle.
-
-Drop the duplicate FPC1552 driver and module output. Both variants use the
-existing fpc1540.ko and retain all fifteen sysfs attributes and permissions.
-
-Source-commit: e8a8c3a3c7692def470c5ec332e27c6cc996e7f5
+Source-commit: 4f7c9be0c15c2125df6fa900bfd177ab479f70f0
 ---
  drivers/input/fingerprint/fpc_1540/Kconfig    |   5 +-
- .../input/fingerprint/fpc_1540/fpc1020_tee.c  | 158 ++++++++++++------
- 2 files changed, 112 insertions(+), 51 deletions(-)
+ .../input/fingerprint/fpc_1540/fpc1020_tee.c  | 159 ++++++++++++------
+ 2 files changed, 113 insertions(+), 51 deletions(-)
 
 diff --git a/drivers/input/fingerprint/fpc_1540/Kconfig b/drivers/input/fingerprint/fpc_1540/Kconfig
 index dfeea5099f5a47e8ff9d342b4334e3188d740808..10f659382df650804b4819aabbc1b83b64132d98 100644
@@ -42,7 +30,7 @@ index dfeea5099f5a47e8ff9d342b4334e3188d740808..10f659382df650804b4819aabbc1b83b
  	  To compile this driver as a module, choose M here.
  
 diff --git a/drivers/input/fingerprint/fpc_1540/fpc1020_tee.c b/drivers/input/fingerprint/fpc_1540/fpc1020_tee.c
-index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..9a96b3a9a7aea7cf8be1305e38ed95650d0eedf8 100644
+index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..587fe19d78e3bb05ebce7ba277546f6884e53ba2 100644
 --- a/drivers/input/fingerprint/fpc_1540/fpc1020_tee.c
 +++ b/drivers/input/fingerprint/fpc_1540/fpc1020_tee.c
 @@ -1,5 +1,5 @@
@@ -52,7 +40,15 @@ index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..9a96b3a9a7aea7cf8be1305e38ed9565
   *
   * This driver will control the platform resources that the FPC fingerprint
   * sensor needs to operate. The major things are probing the sensor to check
-@@ -89,8 +89,22 @@ struct vreg_config {
+@@ -36,6 +36,7 @@
+ #include <linux/pinctrl/consumer.h>
+ #include <linux/mutex.h>
+ #include <linux/of.h>
++#include <linux/of_device.h>
+ #include <linux/of_gpio.h>
+ #include <linux/platform_device.h>
+ #include <linux/regulator/consumer.h>
+@@ -89,8 +90,22 @@ struct vreg_config {
  	int gpio;
  };
  
@@ -77,7 +73,7 @@ index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..9a96b3a9a7aea7cf8be1305e38ed9565
  
  static struct vreg_config vreg_conf[] = {
  	{ "vdd_ana", 1800000UL, 1800000UL, 6000, FPC_GPIO_NO_DEFAULT },
-@@ -100,6 +114,9 @@ static struct vreg_config vreg_conf[] = {
+@@ -100,6 +115,9 @@ static struct vreg_config vreg_conf[] = {
  
  struct fpc1020_data {
  	struct device *dev;
@@ -87,7 +83,7 @@ index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..9a96b3a9a7aea7cf8be1305e38ed9565
  
  	struct pinctrl *fingerprint_pinctrl;
  	struct pinctrl_state *pinctrl_state[ARRAY_SIZE(pctl_names)];
-@@ -180,6 +197,9 @@ static int request_vreg_gpio(struct fpc1020_data *fpc1020, bool enable)
+@@ -180,6 +198,9 @@ static int request_vreg_gpio(struct fpc1020_data *fpc1020, bool enable)
  	mutex_lock(&fpc1020->lock);
  
  	if (enable && !fpc1020->gpios_requested) {
@@ -97,7 +93,7 @@ index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..9a96b3a9a7aea7cf8be1305e38ed9565
  		rc = fpc1020_request_named_gpio(fpc1020, "fpc,gpio_vdd1v8",
  						&fpc1020->vdd1v8_gpio);
  		if (rc == FPC_GPIO_NO_DEFINED) {
-@@ -196,6 +216,7 @@ static int request_vreg_gpio(struct fpc1020_data *fpc1020, bool enable)
+@@ -196,6 +217,7 @@ static int request_vreg_gpio(struct fpc1020_data *fpc1020, bool enable)
  
  		dev_info(dev, "fpc vreg gpio requested successfully!\n");
  
@@ -105,7 +101,7 @@ index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..9a96b3a9a7aea7cf8be1305e38ed9565
  		rc = fpc1020_request_named_gpio(fpc1020, "fpc,gpio_irq",
  						&fpc1020->irq_gpio);
  		if (rc) {
-@@ -515,19 +536,32 @@ static int hw_reset(struct fpc1020_data *fpc1020)
+@@ -515,19 +537,32 @@ static int hw_reset(struct fpc1020_data *fpc1020)
  	return rc;
  }
  
@@ -144,7 +140,7 @@ index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..9a96b3a9a7aea7cf8be1305e38ed9565
  }
  
  static ssize_t power_ctrl_get(struct device *device,
-@@ -537,8 +571,10 @@ static ssize_t power_ctrl_get(struct device *device,
+@@ -537,8 +572,10 @@ static ssize_t power_ctrl_get(struct device *device,
  	struct fpc1020_data *fpc1020 = dev_get_drvdata(device);
  
  	mutex_lock(&fpc1020->lock);
@@ -156,7 +152,7 @@ index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..9a96b3a9a7aea7cf8be1305e38ed9565
  
  	return scnprintf(buffer, PAGE_SIZE, "%i\n", enabled);
  }
-@@ -552,24 +588,28 @@ static ssize_t power_ctrl_set(struct device *device,
+@@ -552,24 +589,28 @@ static ssize_t power_ctrl_set(struct device *device,
  	struct fpc1020_data *fpc1020 = dev_get_drvdata(device);
  
  	mutex_lock(&fpc1020->lock);
@@ -192,7 +188,7 @@ index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..9a96b3a9a7aea7cf8be1305e38ed9565
  			usleep_range(100 * 1000, 200 * 1000);
  		}
  		status = hw_reset(fpc1020);
-@@ -577,8 +617,8 @@ static ssize_t power_ctrl_set(struct device *device,
+@@ -577,8 +618,8 @@ static ssize_t power_ctrl_set(struct device *device,
  		status = -EINVAL;
  	}
  
@@ -203,7 +199,7 @@ index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..9a96b3a9a7aea7cf8be1305e38ed9565
  	pr_info("%s, get cmd:%s, status:%d, enabled:%d cur voltage:%d\n",
  		__func__, buf, status, enabled, voltage);
  
-@@ -612,8 +652,9 @@ static ssize_t hw_reset_set(struct device *dev, struct device_attribute *attr,
+@@ -612,8 +653,9 @@ static ssize_t hw_reset_set(struct device *dev, struct device_attribute *attr,
  
  	if (!strncmp(buf, "reset", strlen("reset"))) {
  		mutex_lock(&fpc1020->lock);
@@ -215,7 +211,7 @@ index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..9a96b3a9a7aea7cf8be1305e38ed9565
  		mutex_unlock(&fpc1020->lock);
  	} else {
  		return -EINVAL;
-@@ -661,37 +702,43 @@ static int device_prepare(struct fpc1020_data *fpc1020, bool enable)
+@@ -661,37 +703,43 @@ static int device_prepare(struct fpc1020_data *fpc1020, bool enable)
  
  		select_pin_ctl(fpc1020, "fpc1020_reset_reset");
  
@@ -271,7 +267,7 @@ index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..9a96b3a9a7aea7cf8be1305e38ed9565
  		} else {
  			rc = vreg_setup(fpc1020, "vdd_ana", true);
  			if (rc) {
-@@ -713,7 +760,7 @@ static int device_prepare(struct fpc1020_data *fpc1020, bool enable)
+@@ -713,7 +761,7 @@ static int device_prepare(struct fpc1020_data *fpc1020, bool enable)
  		fpc1020->prepared = true;
  		dev_dbg(dev, "fpc power on success. \n");
  #ifndef FPC_DRM_INTERFACE_WA
@@ -280,7 +276,7 @@ index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..9a96b3a9a7aea7cf8be1305e38ed9565
  			queue_delayed_work(fpc1020->screen_state_wq,
  					   &fpc1020->screen_state_dw, 5 * HZ);
  			pr_info("%s:queue_delayed_work\n", __func__);
-@@ -730,9 +777,8 @@ static int device_prepare(struct fpc1020_data *fpc1020, bool enable)
+@@ -730,9 +778,8 @@ static int device_prepare(struct fpc1020_data *fpc1020, bool enable)
  
  		usleep_range(PWR_ON_SLEEP_MIN_US, PWR_ON_SLEEP_MAX_US);
  
@@ -292,7 +288,7 @@ index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..9a96b3a9a7aea7cf8be1305e38ed9565
  			if (rc) {
  				dev_dbg(dev, "fpc vreg disable failed. \n");
  				goto exit;
-@@ -745,7 +791,7 @@ static int device_prepare(struct fpc1020_data *fpc1020, bool enable)
+@@ -745,7 +792,7 @@ static int device_prepare(struct fpc1020_data *fpc1020, bool enable)
  			}
  		}
  #ifndef FPC_DRM_INTERFACE_WA
@@ -301,7 +297,7 @@ index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..9a96b3a9a7aea7cf8be1305e38ed9565
  			cancel_delayed_work_sync(&fpc1020->screen_state_dw);
  			pr_info("%s:cancel_delayed_work_sync\n", __func__);
  		}
-@@ -792,15 +838,15 @@ static ssize_t power_cfg_set(struct device *dev, struct device_attribute *attr,
+@@ -792,15 +839,15 @@ static ssize_t power_cfg_set(struct device *dev, struct device_attribute *attr,
  
  	mutex_lock(&fpc1020->lock);
  	if (!strncmp(buf, "1V8", strlen("1V8"))) {
@@ -320,7 +316,7 @@ index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..9a96b3a9a7aea7cf8be1305e38ed9565
  
  	return rc ? rc : count;
  }
-@@ -1004,7 +1050,7 @@ static irqreturn_t fpc1020_irq_handler(int irq, void *handle)
+@@ -1004,7 +1051,7 @@ static irqreturn_t fpc1020_irq_handler(int irq, void *handle)
  static int fpc1020_request_named_gpio(struct fpc1020_data *fpc1020,
  				      const char *label, int *gpio)
  {
@@ -329,7 +325,7 @@ index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..9a96b3a9a7aea7cf8be1305e38ed9565
  	struct device *dev = fpc1020->dev;
  	struct device_node *np = dev->of_node;
  
-@@ -1016,13 +1062,13 @@ static int fpc1020_request_named_gpio(struct fpc1020_data *fpc1020,
+@@ -1016,13 +1063,13 @@ static int fpc1020_request_named_gpio(struct fpc1020_data *fpc1020,
  		dev_err(dev, "failed to get '%s'\n", label);
  		return FPC_GPIO_NO_DEFINED;
  	}
@@ -347,7 +343,7 @@ index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..9a96b3a9a7aea7cf8be1305e38ed9565
  
  	dev_dbg(dev, "fpc %s <--- %s at %d\n", __func__, label, *gpio);
  
-@@ -1210,6 +1256,9 @@ static int fpc1020_probe(struct platform_device *pdev)
+@@ -1210,6 +1257,9 @@ static int fpc1020_probe(struct platform_device *pdev)
  	}
  
  	fpc1020->dev = dev;
@@ -357,7 +353,7 @@ index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..9a96b3a9a7aea7cf8be1305e38ed9565
  	platform_set_drvdata(pdev, fpc1020);
  	//register_hw_component_info(HWMON_CONPONENT_NAME);
  
-@@ -1290,6 +1339,9 @@ static int fpc1020_probe(struct platform_device *pdev)
+@@ -1290,6 +1340,9 @@ static int fpc1020_probe(struct platform_device *pdev)
  	if (fpc1020->screen_state_wq) {
  		INIT_DELAYED_WORK(&fpc1020->screen_state_dw,
  				  fpc_register_panel_notifier_work);
@@ -367,7 +363,7 @@ index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..9a96b3a9a7aea7cf8be1305e38ed9565
  	}
  #endif
  exit:
-@@ -1301,9 +1353,12 @@ static int fpc1020_remove(struct platform_device *pdev)
+@@ -1301,9 +1354,12 @@ static int fpc1020_remove(struct platform_device *pdev)
  {
  	struct fpc1020_data *fpc1020 = platform_get_drvdata(pdev);
  
@@ -380,7 +376,7 @@ index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..9a96b3a9a7aea7cf8be1305e38ed9565
  	}
  
  	if (active_panel && !IS_ERR(cookie)) {
-@@ -1314,11 +1369,11 @@ static int fpc1020_remove(struct platform_device *pdev)
+@@ -1314,11 +1370,11 @@ static int fpc1020_remove(struct platform_device *pdev)
  		       __func__);
  	}
  #endif
@@ -394,7 +390,7 @@ index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..9a96b3a9a7aea7cf8be1305e38ed9565
  	(void)reset_gpio_res(fpc1020);
  	//unregister_hw_component_info(HWMON_CONPONENT_NAME);
  	/*
-@@ -1333,6 +1388,11 @@ static int fpc1020_remove(struct platform_device *pdev)
+@@ -1333,6 +1389,11 @@ static int fpc1020_remove(struct platform_device *pdev)
  static const struct of_device_id fpc1020_of_match[] = {
  	{
  		.compatible = "fpc,fpc1020",
@@ -406,7 +402,7 @@ index 342ddc6eb516f0e892ea0fa94f9b3ff0476cdaa6..9a96b3a9a7aea7cf8be1305e38ed9565
  	},
  	{},
  };
-@@ -1373,4 +1433,4 @@ module_exit(fpc1020_exit);
+@@ -1373,4 +1434,4 @@ module_exit(fpc1020_exit);
  MODULE_LICENSE("GPL v2");
  MODULE_AUTHOR("Aleksej Makarov");
  MODULE_AUTHOR("Henrik Tillman <henrik.tillman@fingerprints.com>");
