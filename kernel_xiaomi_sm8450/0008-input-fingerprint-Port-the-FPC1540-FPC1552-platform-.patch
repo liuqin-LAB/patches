@@ -1,7 +1,7 @@
-From 177c9512fc024826310ae53f822789f512d699f3 Mon Sep 17 00:00:00 2001
+From 2b95b06984c4a4ecc5a564f43b680b51fbf9f1b8 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 01:31:52 +0800
-Subject: [PATCH 07/12] input: fingerprint: Port the FPC1540/FPC1552 platform
+Subject: [PATCH 08/13] input: fingerprint: Port the FPC1540/FPC1552 platform
  driver from 5.10
 
 Use the shared platform-resource driver and sensor profiles from liuqin 5.10. Keep the existing fpc1540 module.

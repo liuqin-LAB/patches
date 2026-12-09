@@ -1,7 +1,7 @@
-From 760db56a943c6257c4d3a3abb04201773e5ce61f Mon Sep 17 00:00:00 2001
+From 8bfbbb32e5e0d2f03dde9e75715a3e509fdf9564 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:34:20 +0800
-Subject: [PATCH 08/12] soc: qcom: Reserve a panel notifier client for the
+Subject: [PATCH 09/13] soc: qcom: Reserve a panel notifier client for the
  keyboard
 
 Source-commit: 0ba44647190094141940261a3d4ad82a78d8f0e1

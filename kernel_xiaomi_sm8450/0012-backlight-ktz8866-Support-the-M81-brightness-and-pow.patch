@@ -1,7 +1,7 @@
-From c57d962480575c56bd1d17f82aa9f6fcf784b0b6 Mon Sep 17 00:00:00 2001
+From eb37594b0b1f7a4af77b3464d29cd23f112a9474 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:46:37 +0800
-Subject: [PATCH 11/12] backlight: ktz8866: Support the M81 brightness and
+Subject: [PATCH 12/13] backlight: ktz8866: Support the M81 brightness and
  power sequence
 
 Accept a device tree brightness table and default level for the M81 normal/HBM curve. Propagate register errors, retry BL_EN after partial failures, and support the panel LED-off delay. Vote for shared bias supplies only while the LEDs are lit so DSI can power them down on suspend.

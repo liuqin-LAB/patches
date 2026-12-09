@@ -1,7 +1,7 @@
-From e3189d6bfc3d331c274653e75f58e01450f6e97b Mon Sep 17 00:00:00 2001
+From dbe56e433ff9a42d6930a67d85ff99bf2f5f500b Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Sat, 5 Dec 2026 17:40:25 +0800
-Subject: [PATCH 10/12] input: keyboard: nanosic: Adapt to 6.6
+Subject: [PATCH 11/13] input: keyboard: nanosic: Adapt to 6.6
 
 Update I2C probe/remove signatures, const class devnode callback and class_create invocation. Use the public GPIO lookup and wire the Kconfig to the 6.6 keyboard menu.
 ---

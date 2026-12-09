@@ -1,7 +1,7 @@
-From 29cad3b6b24168baa8cbdffd24eb256a817245c8 Mon Sep 17 00:00:00 2001
+From 1ba7ce834eae72a902c76210caf2c62bac37223f Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:34:20 +0800
-Subject: [PATCH 09/12] input: keyboard: Import Nanosic 8030 from liuqin 5.10
+Subject: [PATCH 10/13] input: keyboard: Import Nanosic 8030 from liuqin 5.10
 
 Import the corrected 5.10 Nanosic driver, including GPIO-based active-high IRQ configuration, HID and panel dependencies, and notifier registration error handling.
 

@@ -1,7 +1,7 @@
-From 57f93213b61d2735d3a22932acf9b0d5502930ba Mon Sep 17 00:00:00 2001
+From 76a0f21a563b04a74d20080254eea3c4ed073576 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:48:51 +0800
-Subject: [PATCH 04/12] media: ispv3: Complete the 6.6 API conversion
+Subject: [PATCH 05/13] media: ispv3: Complete the 6.6 API conversion
 
 Include pinctrl declarations, use vm_flags_set() and let devres release the managed GPIOs. Drop the obsolete SPI remove return and PCI AER calls now owned by the PCI core.
 

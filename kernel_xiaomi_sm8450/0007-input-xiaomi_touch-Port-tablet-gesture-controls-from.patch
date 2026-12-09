@@ -1,7 +1,7 @@
-From 030ba64c26f87d648706717dcf11370cfed14ffa Mon Sep 17 00:00:00 2001
+From 68dea0603a5abb1507cae68ea5c010458c227867 Mon Sep 17 00:00:00 2001
 From: ltdq <cyzi7777@163.com>
 Date: Wed, 18 Nov 2026 00:32:52 +0800
-Subject: [PATCH 06/12] input: xiaomi_touch: Port tablet gesture controls from
+Subject: [PATCH 07/13] input: xiaomi_touch: Port tablet gesture controls from
  5.10
 
 Carry the 5.10 tablet gesture and stylus modes into the 6.6 touch framework. Use the 6.6 class interface.
